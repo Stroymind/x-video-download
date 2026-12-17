@@ -1,0 +1,32 @@
+﻿name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package extension ZIP
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist/x-video-download
+          cp -r manifest.json background.js content.js content.css popup.html popup.css popup.js post-export.js screenshot.js translate.js README.md icons lib dist/x-video-download/
+          (cd dist && zip -r "../x-video-download-${TAG}.zip" x-video-download)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "${TAG}" "x-video-download-${TAG}.zip" \
+            --title "X 助手 ${TAG}" \
+            --notes "Chrome / Edge / Brave 等 Chromium 浏览器可直接下载下方压缩包，解压后在 chrome://extensions/ 开启「开发者模式」→「加载已解压的扩展程序」选择解压后的文件夹即可。"
