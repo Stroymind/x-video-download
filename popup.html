@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X 影片下載・圖片・翻譯・框選截圖</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>X 影片下載・圖片・翻譯・框選截圖</h1>
+
+    <button type="button" id="screenshotBtn" class="primary">框選截圖 (Alt+Shift+A)</button>
+    <p class="note" id="screenshotMsg" hidden></p>
+
+    <label class="row">
+      <span>自動中英對照翻譯英文貼文</span>
+      <input type="checkbox" id="autoTranslate" checked />
+    </label>
+
+    <label class="row">
+      <span>譯文語言</span>
+      <select id="targetLang">
+        <option value="zh-CN">简体中文</option>
+        <option value="zh-TW">繁體中文</option>
+      </select>
+    </label>
+
+    <hr />
+    <p>下載影片：在有影片的貼文下方按「分享」，選單裡按「下載影片」，再選清晰度。</p>
+    <p>圖片：在有圖片的貼文下方按「分享」，選單裡按「複製圖片」或「下載圖片」，可取得原圖。</p>
+    <p>中英對照：英文貼文下方會顯示中文譯文，原文保留；按「收起譯文」可收合單則譯文。關閉自動翻譯後，可按貼文下方的「翻譯（中英對照）」。</p>
+    <p class="note">設定變更會立即套用到已打開的 X 分頁。這不是 X 官方功能。</p>
+    <script src="popup.js"></script>
+  </body>
+</html>

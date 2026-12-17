@@ -1,0 +1,954 @@
+// 從 X 貼文 DOM（一般推文、長推文 Note Tweet、X Article 長文章）擷取內容，
+// 轉成 Markdown（純文字）與乾淨的語意 HTML（富文本），供「複製全文」與「匯出推文」使用。
+// 以傳統 script 載入，掛在 globalThis.XVDPost；Node 測試可用 require 讀取。
+
+(function (global) {
+  "use strict";
+
+  const QUOTED_SELECTOR =
+    "[data-slot='embedded-tweet-frame'], [data-testid='quoteTweet'], .embedded-tweet, [data-testid='card.wrapper'] [role='link'] article";
+  const TEXT_SELECTOR =
+    "[data-testid='tweetText'], [id$='-text'], div[dir='auto'][class*='whitespace-pre-wrap'], div[dir='auto'][class*='whitespace-pre-line']";
+  const ARTICLE_BODY_SELECTOR =
+    "[data-article-body-html], [data-testid='twitterArticleRichTextView'], [data-testid='longformRichTextComponent'], .x-article-body, .public-DraftEditor-content";
+  const ARTICLE_TITLE_SELECTOR = "[data-testid='twitter-article-title']";
+  const ARTICLE_COVER_SELECTOR =
+    "[aria-label='Article cover image'], [data-testid='article-cover-image'], [data-testid='articleCoverImage']";
+  const ARTICLE_CARD_SELECTOR = "[class*='article-card'], [class*='group/article-card']";
+  const UI_SELECTOR =
+    ".xvd-root, .xvdt-root, .xvd-tr-box, [data-xvd], button, [role='button'], svg, [role='group'][aria-label], [data-engagement-action], [hidden], script, style, noscript, template";
+  const SHOW_MORE_RE =
+    /^(show more|顯示更多|显示更多|顯示更多內容|展开|展開|もっと見る|더 보기|ver más|voir plus|mehr anzeigen|mostrar mais)$/i;
+  const STATUS_RE = /\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/;
+
+  function $(root, sel) {
+    try {
+      return root && root.querySelector ? root.querySelector(sel) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function $$(root, sel) {
+    try {
+      return root && root.querySelectorAll ? [...root.querySelectorAll(sel)] : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function isEl(node) {
+    return !!node && node.nodeType === 1;
+  }
+
+  function tagOf(node) {
+    return isEl(node) ? String(node.localName || node.tagName || "").toLowerCase() : "";
+  }
+
+  function matches(node, sel) {
+    try {
+      return isEl(node) && node.matches(sel);
+    } catch {
+      return false;
+    }
+  }
+
+  function closest(node, sel) {
+    try {
+      return node && node.closest ? node.closest(sel) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function inQuoted(node, article) {
+    const q = closest(node, QUOTED_SELECTOR);
+    if (q && q !== article && (!article || article.contains(q))) return true;
+    const owner = closest(node, "article");
+    return !!(owner && article && owner !== article && article.contains(owner));
+  }
+
+  function isUi(node) {
+    return matches(node, UI_SELECTOR);
+  }
+
+  function cleanText(s) {
+    return String(s || "").replace(/\u00a0/g, " ");
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function escapeMdText(s) {
+    return String(s).replace(/([\\`*_\[\]])/g, "\\$1").replace(/~~/g, "\\~\\~");
+  }
+
+  function escapeMdUrl(url) {
+    return String(url).replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
+  }
+
+  // ---------- 圖片網址 ----------
+
+  // 只接受 https://pbs.twimg.com/media/... 的圖片，統一成原圖（name=orig）。
+  function normalizeImage(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    let url;
+    try {
+      url = new URL(raw.trim().replace(/&amp;/g, "&"), "https://pbs.twimg.com");
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "https:" || url.hostname !== "pbs.twimg.com") return null;
+    if (url.username || url.password || url.port) return null;
+    const m = url.pathname.match(/^\/media\/([A-Za-z0-9_-]{5,40})(?:\.([A-Za-z0-9]{3,4}))?$/);
+    if (!m) return null;
+    let format = String(url.searchParams.get("format") || m[2] || "jpg").toLowerCase();
+    if (format === "jpeg") format = "jpg";
+    if (!["jpg", "png", "webp", "gif"].includes(format)) return null;
+    return { key: m[1], format, ext: format, url: "https://pbs.twimg.com/media/" + m[1] + "?format=" + format + "&name=orig" };
+  }
+
+  function imageFromImg(img) {
+    const direct = normalizeImage(img.getAttribute("src") || "");
+    if (direct) return direct;
+    for (const part of String(img.getAttribute("srcset") || "").split(",")) {
+      const n = normalizeImage(part.trim().split(/\s+/)[0]);
+      if (n) return n;
+    }
+    return null;
+  }
+
+  // ---------- 行內內容 ----------
+  // 行內節點：{t:'text',v} {t:'br'} {t:'strong'|'em'|'del'|'code', c:[...]} {t:'link', href, c:[...]} {t:'img', img}
+
+  function absoluteUrl(href, base) {
+    if (!href) return "";
+    try {
+      return new URL(href, base || "https://x.com").href;
+    } catch {
+      return href;
+    }
+  }
+
+  function linkTarget(a, base) {
+    const href = a.getAttribute("href") || "";
+    const title = (a.getAttribute("title") || "").trim();
+    if (/^https?:\/\/t\.co\//.test(href) && /^https?:\/\//i.test(title)) return title;
+    if (/…$/.test((a.textContent || "").trim()) && /^https?:\/\//i.test(title)) return title;
+    return absoluteUrl(href, base);
+  }
+
+  function isMediaLink(a) {
+    const text = (a.textContent || "").trim();
+    return /^pic\.(x|twitter)\.com\//i.test(text);
+  }
+
+  function inlineChildren(node, ctx) {
+    const out = [];
+    for (const child of node.childNodes) out.push(...inlineNode(child, ctx));
+    return out;
+  }
+
+  function wrapOnce(t, c) {
+    if (c.length === 1 && c[0].t === t) return c;
+    return [{ t, c }];
+  }
+
+  function inlineNode(node, ctx) {
+    if (node.nodeType === 3) {
+      const v = cleanText(node.nodeValue);
+      return v ? [{ t: "text", v }] : [];
+    }
+    if (!isEl(node)) return [];
+    const tag = tagOf(node);
+    if (tag === "br") return [{ t: "br" }];
+    if (tag === "img") {
+      const alt = node.getAttribute("alt") || "";
+      const src = node.getAttribute("src") || "";
+      if (/emoji/i.test(src)) return alt ? [{ t: "text", v: alt }] : [];
+      const img = imageFromImg(node);
+      if (img) return [{ t: "img", img, alt }];
+      return alt && !/^image$/i.test(alt) ? [{ t: "text", v: alt }] : [];
+    }
+    if (isUi(node)) return [];
+    if (tag === "a") {
+      if (isMediaLink(node)) return [];
+      const href = linkTarget(node, ctx.base);
+      const c = inlineChildren(node, ctx);
+      if (!c.length) return [];
+      if (!href || /^javascript:/i.test(href)) return c;
+      return [{ t: "link", href, c }];
+    }
+    const c = inlineChildren(node, ctx);
+    if (!c.length) return [];
+    if (tag === "b" || tag === "strong") return wrapOnce("strong", c);
+    if (tag === "i" || tag === "em") return wrapOnce("em", c);
+    if (tag === "s" || tag === "del" || tag === "strike") return wrapOnce("del", c);
+    if (tag === "code") return [{ t: "code", c }];
+    // span、font（Chrome 整頁翻譯）、u、mark 等：保留內容即可。
+    return c;
+  }
+
+  function inlineText(nodes) {
+    let s = "";
+    for (const n of nodes || []) {
+      if (n.t === "text") s += n.v;
+      else if (n.t === "br") s += "\n";
+      else if (n.c) s += inlineText(n.c);
+      else if (n.t === "img") s += n.alt || "";
+    }
+    return s;
+  }
+
+  function trimInlines(nodes) {
+    const out = (nodes || []).slice();
+    while (out.length && ((out[0].t === "text" && !out[0].v.trim()) || out[0].t === "br")) out.shift();
+    while (out.length && ((out[out.length - 1].t === "text" && !out[out.length - 1].v.trim()) || out[out.length - 1].t === "br")) out.pop();
+    if (out.length && out[0].t === "text") out[0] = { ...out[0], v: out[0].v.replace(/^\s+/, "") };
+    if (out.length && out[out.length - 1].t === "text") out[out.length - 1] = { ...out[out.length - 1], v: out[out.length - 1].v.replace(/\s+$/, "") };
+    return out.filter((n) => !(n.t === "text" && n.v === ""));
+  }
+
+  // ---------- 區塊 ----------
+
+  const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr", "figure", "section", "article", "table", "header", "footer", "main", "aside"]);
+
+  function hasBlockChild(node) {
+    for (const child of node.children || []) {
+      if (isUi(child)) continue;
+      if (BLOCK_TAGS.has(tagOf(child))) return true;
+      if (hasBlockChild(child)) return true;
+    }
+    return false;
+  }
+
+  function headingLevel(tag, articleMode) {
+    const n = Number(tag.slice(1));
+    // X Article 內文的 h2 對應 Markdown ##，h3 對應 ###；文章標題另外用 #。
+    if (articleMode) return Math.min(6, Math.max(2, n));
+    return Math.min(6, Math.max(1, n));
+  }
+
+  function blocksFromContainer(container, ctx, articleMode) {
+    const blocks = [];
+    let pending = [];
+    const flush = () => {
+      const c = trimInlines(pending);
+      pending = [];
+      if (c.length) blocks.push({ t: "p", c });
+    };
+    for (const child of container.childNodes) {
+      if (child.nodeType === 3) {
+        pending.push(...inlineNode(child, ctx));
+        continue;
+      }
+      if (!isEl(child)) continue;
+      const tag = tagOf(child);
+      if (isUi(child)) continue;
+      if (tag === "figure") {
+        flush();
+        const imgs = $$(child, "img").map((img) => ({ img, n: imageFromImg(img) })).filter((x) => x.n);
+        for (const x of imgs) blocks.push({ t: "img", img: x.n, alt: x.img.getAttribute("alt") || "" });
+        const cap = $(child, "figcaption");
+        if (cap) {
+          const c = trimInlines(inlineChildren(cap, ctx));
+          if (c.length) blocks.push({ t: "p", c: wrapOnce("em", c), caption: true });
+        }
+        if (!imgs.length && !cap) {
+          const inner = hasBlockChild(child) ? blocksFromContainer(child, ctx, articleMode) : [];
+          blocks.push(...inner);
+        }
+        continue;
+      }
+      if (tag === "hr") {
+        flush();
+        blocks.push({ t: "hr" });
+        continue;
+      }
+      if (/^h[1-6]$/.test(tag)) {
+        flush();
+        const c = trimInlines(inlineChildren(child, ctx));
+        if (c.length) blocks.push({ t: "h", level: headingLevel(tag, articleMode), c });
+        continue;
+      }
+      if (tag === "ul" || tag === "ol") {
+        flush();
+        blocks.push(listBlock(child, ctx, articleMode));
+        continue;
+      }
+      if (tag === "blockquote") {
+        flush();
+        let inner = hasBlockChild(child) ? blocksFromContainer(child, ctx, articleMode) : [];
+        if (!inner.length) {
+          const c = trimInlines(inlineChildren(child, ctx));
+          if (c.length) inner = [{ t: "p", c }];
+        }
+        if (inner.length) blocks.push({ t: "quote", blocks: inner });
+        continue;
+      }
+      if (tag === "pre") {
+        flush();
+        const code = $(child, "code") || child;
+        const langClass = (code.getAttribute("class") || "").match(/language-([\w+-]+)/);
+        blocks.push({ t: "code", v: cleanText(code.textContent || "").replace(/\n$/, ""), lang: langClass ? langClass[1] : "" });
+        continue;
+      }
+      if (tag === "img") {
+        const n = imageFromImg(child);
+        if (n) {
+          flush();
+          blocks.push({ t: "img", img: n, alt: child.getAttribute("alt") || "" });
+        } else {
+          pending.push(...inlineNode(child, ctx));
+        }
+        continue;
+      }
+      if (tag === "a" && $(child, "img") && !cleanText(child.textContent).trim()) {
+        // 包住圖片的連結（X 文章圖片可點擊放大）
+        const n = imageFromImg($(child, "img"));
+        if (n) {
+          flush();
+          blocks.push({ t: "img", img: n, alt: $(child, "img").getAttribute("alt") || "" });
+          continue;
+        }
+      }
+      if (BLOCK_TAGS.has(tag) || (hasBlockChild(child) && tag !== "a")) {
+        flush();
+        if (hasBlockChild(child)) {
+          blocks.push(...blocksFromContainer(child, ctx, articleMode));
+        } else if (tag === "div" && $(child, "img") && !cleanText(child.textContent).trim()) {
+          for (const img of $$(child, "img")) {
+            const n = imageFromImg(img);
+            if (n) blocks.push({ t: "img", img: n, alt: img.getAttribute("alt") || "" });
+          }
+        } else {
+          const c = trimInlines(inlineChildren(child, ctx));
+          if (c.length) blocks.push({ t: "p", c });
+        }
+        continue;
+      }
+      pending.push(...inlineNode(child, ctx));
+    }
+    flush();
+    return blocks;
+  }
+
+  function listBlock(list, ctx, articleMode) {
+    const ordered = tagOf(list) === "ol";
+    const start = Number(list.getAttribute("start")) || 1;
+    const items = [];
+    for (const li of list.children) {
+      if (tagOf(li) !== "li" || isUi(li)) continue;
+      const itemBlocks = [];
+      let inline = [];
+      const flushInline = () => {
+        const c = trimInlines(inline);
+        inline = [];
+        if (c.length) itemBlocks.push({ t: "p", c });
+      };
+      for (const child of li.childNodes) {
+        if (isEl(child) && (tagOf(child) === "ul" || tagOf(child) === "ol")) {
+          flushInline();
+          itemBlocks.push(listBlock(child, ctx, articleMode));
+        } else if (isEl(child) && BLOCK_TAGS.has(tagOf(child))) {
+          flushInline();
+          const holder = child.ownerDocument.createElement("div");
+          holder.appendChild(child.cloneNode(true));
+          itemBlocks.push(...blocksFromContainer(holder, ctx, articleMode));
+        } else {
+          inline.push(...inlineNode(child, ctx));
+        }
+      }
+      flushInline();
+      items.push(itemBlocks);
+    }
+    return { t: "list", ordered, start, items };
+  }
+
+  // ---------- 推文文字 ----------
+
+  function ownTextElement(article) {
+    const legacy = $$(article, "[data-testid='tweetText']").find((el) => !inQuoted(el, article) && !closest(el, ".xvdt-root"));
+    if (legacy) return legacy;
+    const candidates = $$(article, TEXT_SELECTOR).filter((el) => {
+      if (inQuoted(el, article)) return false;
+      if (closest(el, ".xvdt-root, .xvd-root, " + ARTICLE_CARD_SELECTOR)) return false;
+      if (closest(el, ARTICLE_BODY_SELECTOR)) return false;
+      const parentText = el.parentElement && closest(el.parentElement, TEXT_SELECTOR);
+      if (parentText && article.contains(parentText)) return false;
+      return true;
+    });
+    return candidates[0] || null;
+  }
+
+  function tweetInlineToBlocks(textEl, ctx) {
+    // 推文文字保留換行：以空行分段，單一換行保留。
+    const inlines = inlineChildren(textEl, ctx);
+    const paras = [];
+    let buf = [];
+    const flushPara = () => {
+      const c = trimInlines(buf);
+      buf = [];
+      if (c.length) paras.push({ t: "p", c });
+    };
+    const pushText = (v) => {
+      const parts = v.split(/(\n{2,})/);
+      for (const part of parts) {
+        if (!part) continue;
+        if (/^\n{2,}$/.test(part)) {
+          flushPara();
+          continue;
+        }
+        const lines = part.split("\n");
+        lines.forEach((line, i) => {
+          if (i > 0) buf.push({ t: "br" });
+          if (line) buf.push({ t: "text", v: line });
+        });
+      }
+    };
+    const convert = (nodes) => {
+      for (const n of nodes) {
+        if (n.t === "text") pushText(n.v);
+        else if (n.t === "br") buf.push({ t: "br" });
+        else if (n.c && !(n.t === "link" || n.t === "strong" || n.t === "em" || n.t === "del" || n.t === "code")) convert(n.c);
+        else buf.push(n);
+      }
+    };
+    convert(inlines);
+    flushPara();
+    return paras;
+  }
+
+  function hasShowMore(article, textEl) {
+    let scope = textEl;
+    for (let i = 0; i < 2 && scope && scope.parentElement && scope.parentElement !== article; i++) scope = scope.parentElement;
+    for (const b of $$(scope || article, "button, [role='button'], span, a")) {
+      if (inQuoted(b, article)) continue;
+      if (SHOW_MORE_RE.test((b.textContent || "").trim())) return true;
+    }
+    return false;
+  }
+
+  // ---------- 作者／時間 ----------
+
+  function authorOf(article, status) {
+    let name = "";
+    let handle = "";
+    const legacy = $$(article, "[data-testid='User-Name']").find((el) => !inQuoted(el, article));
+    if (legacy) {
+      const spans = $$(legacy, "span").map((s) => (s.textContent || "").trim());
+      handle = (spans.find((s) => /^@[A-Za-z0-9_]{1,15}$/.test(s)) || "").slice(1);
+      const nameLink = $$(legacy, "a").find((a) => (a.textContent || "").trim() && !/^@/.test((a.textContent || "").trim()));
+      name = nameLink ? (nameLink.textContent || "").trim() : "";
+      if (!name) name = spans.find((s) => s && !/^@/.test(s) && s !== "·") || "";
+    }
+    if (!handle) {
+      const h = $$(article, "span, a").find((el) => !inQuoted(el, article) && /^@[A-Za-z0-9_]{1,15}$/.test((el.textContent || "").trim()));
+      if (h) handle = (h.textContent || "").trim().slice(1);
+    }
+    if (!name) {
+      const n = $$(article, "[dir='auto']").find((el) => {
+        if (inQuoted(el, article)) return false;
+        const t = (el.textContent || "").trim();
+        if (!t || /^@/.test(t)) return false;
+        if (!/font-semibold|font-bold/.test(el.getAttribute("class") || "")) return false;
+        const a = closest(el, "a[href^='/']");
+        return !!a && /^\/[A-Za-z0-9_]{1,15}\/?$/.test(a.getAttribute("href") || "");
+      });
+      if (n) name = (n.textContent || "").trim();
+    }
+    if (!handle && status && status.screenName && status.screenName !== "i") handle = status.screenName;
+    return { name, handle };
+  }
+
+  function timeOf(article, status) {
+    const anchors = $$(article, "a[href*='/status/']").filter((a) => !inQuoted(a, article));
+    for (const a of anchors) {
+      const m = (a.getAttribute("href") || "").match(STATUS_RE);
+      if (status && status.id && m && m[2] !== status.id) continue;
+      const time = $(a, "time");
+      if (time && time.getAttribute("datetime")) return { iso: time.getAttribute("datetime"), text: (time.textContent || "").trim() };
+      const txt = (a.textContent || "").trim();
+      if (/·/.test(txt) && /\d/.test(txt)) return { iso: "", text: txt };
+    }
+    const t = $$(article, "time[datetime]").find((el) => !inQuoted(el, article));
+    if (t) return { iso: t.getAttribute("datetime"), text: (t.textContent || "").trim() };
+    return { iso: "", text: "" };
+  }
+
+  function formatDate(iso, text) {
+    if (iso) {
+      const d = new Date(iso);
+      if (!isNaN(d.getTime())) {
+        const pad = (n) => String(n).padStart(2, "0");
+        const off = -d.getTimezoneOffset();
+        const sign = off >= 0 ? "+" : "-";
+        const oh = pad(Math.floor(Math.abs(off) / 60));
+        const om = pad(Math.abs(off) % 60);
+        return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + " (UTC" + sign + oh + ":" + om + ")";
+      }
+    }
+    return text || "";
+  }
+
+  // ---------- 引用貼文 ----------
+
+  function quotedElement(article) {
+    for (const q of $$(article, QUOTED_SELECTOR)) {
+      if (q !== article && article.contains(q)) return q;
+    }
+    for (const inner of $$(article, "article")) {
+      if (inner !== article) return inner;
+    }
+    return null;
+  }
+
+  function quotedStatus(q) {
+    const dh = q.getAttribute("data-href") || (closest(q, "[data-href]") || q).getAttribute("data-href") || "";
+    let m = dh.match(STATUS_RE);
+    if (m) return { screenName: m[1], id: m[2] };
+    for (const a of $$(q, "a[href*='/status/']")) {
+      m = (a.getAttribute("href") || "").match(STATUS_RE);
+      if (m) return { screenName: m[1], id: m[2] };
+    }
+    return null;
+  }
+
+  function quotedAuthor(q, st) {
+    let handle = "";
+    let name = "";
+    const legacy = $(q, "[data-testid='User-Name']");
+    if (legacy) {
+      const spans = $$(legacy, "span").map((s) => (s.textContent || "").trim());
+      handle = (spans.find((s) => /^@[A-Za-z0-9_]{1,15}$/.test(s)) || "").slice(1);
+      name = spans.find((s) => s && !/^@/.test(s) && s !== "·") || "";
+    }
+    if (!handle) {
+      const h = $$(q, "span, a").find((el) => /^@[A-Za-z0-9_]{1,15}$/.test((el.textContent || "").trim()));
+      if (h) handle = (h.textContent || "").trim().slice(1);
+    }
+    if (!name) {
+      const n = $$(q, "[dir='auto']").find((el) => {
+        const t = (el.textContent || "").trim();
+        return t && !/^@/.test(t) && /font-semibold|font-bold/.test(el.getAttribute("class") || "") && !closest(el, ARTICLE_CARD_SELECTOR);
+      });
+      if (n) name = (n.textContent || "").trim();
+    }
+    if (!handle && st) handle = st.screenName;
+    return { name, handle };
+  }
+
+  function articleCardInfo(scope) {
+    let card = $(scope, ARTICLE_CARD_SELECTOR) || scope;
+    // 卡片內層（例如圖片外框）的 class 也可能含 article-card；往上找到同時包含標題的那一層。
+    while (card !== scope && card.parentElement && !$$(card, "[dir='auto']").some((el) => /headline/.test(el.getAttribute("class") || ""))) {
+      card = card.parentElement;
+    }
+    const cover = $$(card, "img").map((img) => imageFromImg(img)).find(Boolean) || null;
+    const dirs = $$(card, "[dir='auto']");
+    const titleEl = dirs.find((el) => /headline|font-bold/.test(el.getAttribute("class") || "") && (el.textContent || "").trim());
+    const title = titleEl ? (titleEl.textContent || "").trim() : "";
+    const preview = dirs.find((el) => el !== titleEl && /font-article/.test(el.getAttribute("class") || "") && (el.textContent || "").trim());
+    return { cover, title, preview: preview ? cleanText(preview.textContent || "").trim() : "" };
+  }
+
+  function extractQuoted(article, ctx) {
+    const q = quotedElement(article);
+    if (!q) return null;
+    const st = quotedStatus(q);
+    const author = quotedAuthor(q, st);
+    const url = st ? "https://x.com/" + st.screenName + "/status/" + st.id : "";
+    const blocks = [];
+    const card = $(q, ARTICLE_CARD_SELECTOR) || ($(q, "img[alt='Article cover image']") ? q : null);
+    const textEl =
+      $(q, "[data-testid='tweetText']") ||
+      $$(q, TEXT_SELECTOR).find((el) => !closest(el, ARTICLE_CARD_SELECTOR) && !closest(el, ".xvdt-root")) ||
+      null;
+    let articleTitle = "";
+    if (card) {
+      const info = articleCardInfo(card);
+      articleTitle = info.title;
+      if (info.cover) blocks.push({ t: "img", img: info.cover, alt: "cover", cover: true });
+      if (info.title) blocks.push({ t: "p", c: [{ t: "strong", c: [{ t: "text", v: info.title }] }] });
+      if (info.preview) blocks.push({ t: "p", c: [{ t: "text", v: info.preview }] });
+    }
+    if (textEl) {
+      const tb = tweetInlineToBlocks(textEl, ctx);
+      const onlyArticleLink = card && tb.every((b) => b.c.every((n) => n.t === "link" && /\/i\/article\//.test(n.href)));
+      if (!onlyArticleLink) blocks.push(...tb);
+    }
+    if (!card) {
+      const seen = new Set();
+      for (const img of $$(q, "img")) {
+        const n = imageFromImg(img);
+        if (n && !seen.has(n.key)) {
+          seen.add(n.key);
+          blocks.push({ t: "img", img: n, alt: img.getAttribute("alt") || "" });
+        }
+      }
+    }
+    if (url && !(card && !articleTitle)) blocks.push({ t: "p", c: [{ t: "link", href: url, c: [{ t: "text", v: url }] }], quotedLink: true });
+    if (!blocks.length) return null;
+    return { t: "quoteTweet", author, url, blocks, articleTitle };
+  }
+
+  // ---------- X Article ----------
+
+  function articleScopes(article) {
+    return [article, closest(article, "[data-testid='cellInnerDiv']")].filter(Boolean);
+  }
+
+  function articleBodyOf(article) {
+    for (const scope of articleScopes(article)) {
+      for (const sel of ARTICLE_BODY_SELECTOR.split(",").map((s) => s.trim())) {
+        const found = $$(scope, sel).find((el) => !inQuoted(el, article));
+        if (found) {
+          const inner = $$(found, "[data-article-body-html]")[0];
+          return inner || found;
+        }
+      }
+    }
+    return null;
+  }
+
+  function articleTitleOf(article, body) {
+    for (const scope of articleScopes(article)) {
+      const t = $$(scope, ARTICLE_TITLE_SELECTOR).find((el) => !inQuoted(el, article));
+      if (t && (t.textContent || "").trim()) return (t.textContent || "").trim();
+      const h1 = $$(scope, "h1").find((el) => !inQuoted(el, article) && (!body || !body.contains(el)) && (el.textContent || "").trim());
+      if (h1) return (h1.textContent || "").trim();
+    }
+    return "";
+  }
+
+  function articleCoverOf(article, body) {
+    for (const scope of articleScopes(article)) {
+      for (const holder of $$(scope, ARTICLE_COVER_SELECTOR)) {
+        if (inQuoted(holder, article) || (body && body.contains(holder))) continue;
+        const img = tagOf(holder) === "img" ? holder : $(holder, "img");
+        const n = img ? imageFromImg(img) : null;
+        if (n) return n;
+        const m = (holder.getAttribute("style") || "").match(/https:\/\/pbs\.twimg\.com\/media\/[^"')\s]+/);
+        const s = m ? normalizeImage(m[0]) : null;
+        if (s) return s;
+      }
+    }
+    return null;
+  }
+
+  function isArticleCard(article) {
+    // 時間軸上的 X 文章預覽卡：有文章卡但沒有文章內文。
+    return !articleBodyOf(article) && !!( $(article, ARTICLE_CARD_SELECTOR) || $(article, "img[alt='Article cover image']") ) && !inQuoted($(article, ARTICLE_CARD_SELECTOR) || $(article, "img[alt='Article cover image']"), article);
+  }
+
+  // ---------- 主要擷取 ----------
+
+  function extractPost(article, status) {
+    const doc = article.ownerDocument;
+    const ctx = { base: (doc.location && doc.location.href) || "https://x.com" };
+    const st = status || {};
+    const author = authorOf(article, st);
+    const time = timeOf(article, st);
+    const url = st.id ? "https://x.com/" + (author.handle || "i") + "/status/" + st.id : "";
+    const post = {
+      kind: "tweet",
+      id: st.id || "",
+      author,
+      time,
+      date: formatDate(time.iso, time.text),
+      url,
+      title: "",
+      blocks: [],
+      truncated: false,
+      partialArticle: false,
+      source: "dom",
+    };
+
+    const body = articleBodyOf(article);
+    if (body) {
+      post.kind = "article";
+      post.title = articleTitleOf(article, body);
+      const cover = articleCoverOf(article, body);
+      if (cover) post.blocks.push({ t: "img", img: cover, alt: "cover", cover: true });
+      post.blocks.push(...blocksFromContainer(body, ctx, true));
+      // 文章頁若文章本身引用了貼文
+      const quoted = extractQuoted(article, ctx);
+      if (quoted) post.blocks.push(quoted);
+    } else if (isArticleCard(article)) {
+      post.kind = "article";
+      post.partialArticle = true;
+      const card = articleCardInfo(article);
+      post.title = card.title;
+      if (card.cover) post.blocks.push({ t: "img", img: card.cover, alt: "cover", cover: true });
+      const textEl = ownTextElement(article);
+      if (textEl) {
+        const tb = tweetInlineToBlocks(textEl, ctx).filter((b) => !b.c.every((n) => n.t === "link" && /\/i\/article\//.test(n.href)));
+        post.blocks.push(...tb);
+      }
+      if (card.preview) post.blocks.push({ t: "p", c: [{ t: "text", v: card.preview }], preview: true });
+    } else {
+      const textEl = ownTextElement(article);
+      if (textEl) {
+        post.blocks.push(...tweetInlineToBlocks(textEl, ctx));
+        post.truncated = hasShowMore(article, textEl);
+      }
+      const seen = new Set();
+      for (const img of $$(article, "img")) {
+        if (inQuoted(img, article)) continue;
+        if (closest(img, ARTICLE_CARD_SELECTOR)) continue;
+        if (closest(img, ".xvdt-root, .xvd-root")) continue;
+        if (textEl && textEl.contains(img)) continue;
+        const n = imageFromImg(img);
+        if (n && !seen.has(n.key)) {
+          seen.add(n.key);
+          post.blocks.push({ t: "img", img: n, alt: img.getAttribute("alt") || "" });
+        }
+      }
+      for (const node of $$(article, "[style*='pbs.twimg.com/media/']")) {
+        if (inQuoted(node, article)) continue;
+        const m = (node.getAttribute("style") || "").match(/https:\/\/pbs\.twimg\.com\/media\/[^"')\s]+/);
+        const n = m ? normalizeImage(m[0]) : null;
+        if (n && !seen.has(n.key)) {
+          seen.add(n.key);
+          post.blocks.push({ t: "img", img: n, alt: "" });
+        }
+      }
+      const quoted = extractQuoted(article, ctx);
+      if (quoted) post.blocks.push(quoted);
+    }
+    post.images = collectImages(post.blocks);
+    return post;
+  }
+
+  function collectImages(blocks, out = [], seen = new Set()) {
+    for (const b of blocks || []) {
+      if (b.t === "img" && !seen.has(b.img.key)) {
+        seen.add(b.img.key);
+        out.push(b.img);
+      }
+      if (b.c) collectInlineImages(b.c, out, seen);
+      if (b.blocks) collectImages(b.blocks, out, seen);
+      if (b.items) for (const item of b.items) collectImages(item, out, seen);
+    }
+    return out;
+  }
+
+  function collectInlineImages(nodes, out, seen) {
+    for (const n of nodes || []) {
+      if (n.t === "img" && !seen.has(n.img.key)) {
+        seen.add(n.img.key);
+        out.push(n.img);
+      }
+      if (n.c) collectInlineImages(n.c, out, seen);
+    }
+  }
+
+  // 從另一份文件（例如抓回來的貼文頁 HTML）找出同一則貼文。
+  function findPostInDocument(doc, id) {
+    const arts = [...doc.querySelectorAll("article")].filter((a) => !closest(a.parentElement, "article"));
+    if (id) {
+      const hit = arts.find((a) => {
+        for (const link of a.querySelectorAll("a[href*='/status/'], [data-href*='/status/']")) {
+          const m = (link.getAttribute("href") || link.getAttribute("data-href") || "").match(STATUS_RE);
+          if (m && m[2] === id && !inQuoted(link, a)) return true;
+        }
+        return false;
+      });
+      if (hit) return hit;
+    }
+    return arts[0] || null;
+  }
+
+  // ---------- 輸出：Markdown ----------
+
+  function imageRef(img, opt) {
+    if (opt && opt.imageMap && opt.imageMap.get(img.key)) return opt.imageMap.get(img.key);
+    return img.url;
+  }
+
+  function wrapMd(mark, inner) {
+    const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (!m[2]) return inner;
+    return m[1] + mark + m[2] + mark + m[3];
+  }
+
+  function mdInline(nodes, opt) {
+    let s = "";
+    for (const n of nodes || []) {
+      if (n.t === "text") s += escapeMdText(n.v);
+      else if (n.t === "br") s += "  \n";
+      else if (n.t === "strong") s += wrapMd("**", mdInline(n.c, opt));
+      else if (n.t === "em") s += wrapMd("*", mdInline(n.c, opt));
+      else if (n.t === "del") s += wrapMd("~~", mdInline(n.c, opt));
+      else if (n.t === "code") s += "`" + inlineText(n.c).replace(/`/g, "'") + "`";
+      else if (n.t === "link") {
+        const label = mdInline(n.c, opt).trim();
+        const plain = inlineText(n.c).trim();
+        if (!label) continue;
+        if (plain === n.href || plain === n.href.replace(/^https?:\/\//, "")) s += "<" + n.href + ">";
+        else s += "[" + label + "](" + escapeMdUrl(n.href) + ")";
+      } else if (n.t === "img") s += "![" + (n.alt && !/^image$/i.test(n.alt) ? n.alt : "image") + "](" + escapeMdUrl(imageRef(n.img, opt)) + ")";
+    }
+    return s;
+  }
+
+  function mdBlocks(blocks, opt) {
+    const parts = [];
+    for (const b of blocks || []) {
+      if (b.t === "p") {
+        let s = mdInline(b.c, opt);
+        s = s.replace(/^(\s*)(#{1,6}\s|>\s|[-+]\s|\d+\.\s)/, (all, sp, tok) => sp + "\\" + tok);
+        parts.push(s);
+      } else if (b.t === "h") {
+        parts.push("#".repeat(b.level) + " " + mdInline(b.c, opt).replace(/\s*\n\s*/g, " "));
+      } else if (b.t === "hr") {
+        parts.push("---");
+      } else if (b.t === "img") {
+        parts.push("![" + (b.cover ? "cover" : "image") + "](" + escapeMdUrl(imageRef(b.img, opt)) + ")");
+      } else if (b.t === "code") {
+        const fence = b.v.includes("```") ? "~~~~" : "```";
+        parts.push(fence + (b.lang || "") + "\n" + b.v + "\n" + fence);
+      } else if (b.t === "quote") {
+        const inner = mdBlocks(b.blocks, opt);
+        parts.push(inner.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
+      } else if (b.t === "quoteTweet") {
+        const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
+        const lines = ["**引用貼文" + (head ? "：" + escapeMdText(head) : "") + "**" + (b.url ? " · <" + b.url + ">" : ""), ""];
+        lines.push(mdBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt));
+        parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
+      } else if (b.t === "list") {
+        parts.push(mdList(b, opt));
+      }
+    }
+    return parts.filter((p) => p !== "").join("\n\n");
+  }
+
+  function mdList(list, opt) {
+    const lines = [];
+    list.items.forEach((item, i) => {
+      const marker = list.ordered ? (list.start || 1) + i + ". " : "- ";
+      const indent = " ".repeat(marker.length);
+      const body = item
+        .map((b) => (b.t === "list" ? mdList(b, opt) : mdBlocks([b], opt)))
+        .filter(Boolean)
+        .join("\n");
+      const bodyLines = body.split("\n");
+      lines.push(marker + (bodyLines[0] || ""));
+      for (const l of bodyLines.slice(1)) lines.push(l ? indent + l : "");
+    });
+    return lines.join("\n");
+  }
+
+  function yamlString(s) {
+    return '"' + String(s == null ? "" : s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+
+  const TRUNC_NOTE = "（注意：這則長推文在頁面上是收合的，以上只包含目前顯示的部分文字。）";
+  const PARTIAL_NOTE = "（注意：這裡只取得 X 文章的預覽，沒有完整內文。請打開文章頁再複製或匯出。）";
+
+  function renderMarkdown(post, opt = {}) {
+    const out = [];
+    if (opt.frontmatter) {
+      const fm = ["---"];
+      if (post.title) fm.push("title: " + yamlString(post.title));
+      if (post.author.name) fm.push("author: " + yamlString(post.author.name));
+      if (post.author.handle) fm.push("handle: " + yamlString("@" + post.author.handle));
+      if (post.date) fm.push("date: " + yamlString(post.date));
+      if (post.url) fm.push("source: " + yamlString(post.url));
+      fm.push("---");
+      out.push(fm.join("\n"));
+    }
+    if (post.title) out.push("# " + escapeMdText(post.title));
+    if (!opt.frontmatter) {
+      const meta = [];
+      const who = [post.author.name ? "**" + escapeMdText(post.author.name) + "**" : "", post.author.handle ? "(@" + post.author.handle + ")" : ""].filter(Boolean).join(" ");
+      if (who) meta.push(who);
+      if (post.date) meta.push(post.date);
+      if (post.url) meta.push("<" + post.url + ">");
+      if (meta.length) out.push(meta.join(" · "));
+    }
+    const body = mdBlocks(post.blocks, opt);
+    if (body) out.push(body);
+    if (post.truncated) out.push("> " + TRUNC_NOTE);
+    if (post.partialArticle) out.push("> " + PARTIAL_NOTE);
+    return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  }
+
+  // ---------- 輸出：HTML ----------
+
+  function htmlInline(nodes, opt) {
+    let s = "";
+    for (const n of nodes || []) {
+      if (n.t === "text") s += escapeHtml(n.v).replace(/\n/g, "<br>");
+      else if (n.t === "br") s += "<br>";
+      else if (n.t === "strong") s += "<strong>" + htmlInline(n.c, opt) + "</strong>";
+      else if (n.t === "em") s += "<em>" + htmlInline(n.c, opt) + "</em>";
+      else if (n.t === "del") s += "<del>" + htmlInline(n.c, opt) + "</del>";
+      else if (n.t === "code") s += "<code>" + escapeHtml(inlineText(n.c)) + "</code>";
+      else if (n.t === "link") s += '<a href="' + escapeHtml(n.href) + '">' + htmlInline(n.c, opt) + "</a>";
+      else if (n.t === "img") s += '<img src="' + escapeHtml(imageRef(n.img, opt)) + '" alt="' + escapeHtml(n.alt || "image") + '">';
+    }
+    return s;
+  }
+
+  function htmlBlocks(blocks, opt) {
+    const out = [];
+    for (const b of blocks || []) {
+      if (b.t === "p") out.push("<p>" + htmlInline(b.c, opt) + "</p>");
+      else if (b.t === "h") out.push("<h" + b.level + ">" + htmlInline(b.c, opt) + "</h" + b.level + ">");
+      else if (b.t === "hr") out.push("<hr>");
+      else if (b.t === "img") out.push('<p><img src="' + escapeHtml(imageRef(b.img, opt)) + '" alt="' + (b.cover ? "cover" : "image") + '"></p>');
+      else if (b.t === "code") out.push("<pre><code" + (b.lang ? ' class="language-' + escapeHtml(b.lang) + '"' : "") + ">" + escapeHtml(b.v) + "</code></pre>");
+      else if (b.t === "quote") out.push("<blockquote>" + htmlBlocks(b.blocks, opt) + "</blockquote>");
+      else if (b.t === "quoteTweet") {
+        const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).map(escapeHtml).join(" ");
+        out.push(
+          "<blockquote><p><strong>引用貼文" + (head ? "：" + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
+        );
+      } else if (b.t === "list") {
+        const tag = b.ordered ? "ol" : "ul";
+        const startAttr = b.ordered && b.start && b.start !== 1 ? ' start="' + b.start + '"' : "";
+        out.push("<" + tag + startAttr + ">" + b.items.map((item) => "<li>" + htmlListItem(item, opt) + "</li>").join("") + "</" + tag + ">");
+      }
+    }
+    return out.join("\n");
+  }
+
+  function htmlListItem(item, opt) {
+    if (item.length === 1 && item[0].t === "p") return htmlInline(item[0].c, opt);
+    return item.map((b) => (b.t === "p" ? htmlInline(b.c, opt) : htmlBlocks([b], opt))).join("");
+  }
+
+  function renderHtml(post, opt = {}) {
+    const out = ['<meta charset="utf-8"><article>'];
+    if (post.title) out.push("<h1>" + escapeHtml(post.title) + "</h1>");
+    const meta = [];
+    const who = [post.author.name ? "<strong>" + escapeHtml(post.author.name) + "</strong>" : "", post.author.handle ? "(@" + escapeHtml(post.author.handle) + ")" : ""].filter(Boolean).join(" ");
+    if (who) meta.push(who);
+    if (post.date) meta.push(escapeHtml(post.date));
+    if (post.url) meta.push('<a href="' + escapeHtml(post.url) + '">' + escapeHtml(post.url) + "</a>");
+    if (meta.length) out.push("<p>" + meta.join(" · ") + "</p>");
+    out.push(htmlBlocks(post.blocks, opt));
+    if (post.truncated) out.push("<p><em>" + TRUNC_NOTE + "</em></p>");
+    if (post.partialArticle) out.push("<p><em>" + PARTIAL_NOTE + "</em></p>");
+    out.push("</article>");
+    return out.filter(Boolean).join("\n");
+  }
+
+  const api = {
+    extractPost,
+    renderMarkdown,
+    renderHtml,
+    normalizeImage,
+    findPostInDocument,
+    collectImages,
+    articleBodyOf,
+  };
+  global.XVDPost = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
