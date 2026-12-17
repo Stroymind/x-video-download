@@ -314,6 +314,109 @@
     return svg;
   }
 
+  // v1.4.2：界面语言（uiLang，保存在 chrome.storage.sync，默认 zh）。
+  let uiLang = "zh";
+  const I18N = {
+    zh: {
+      downloadVideo: "下载视频",
+      copyImage: "复制图片",
+      downloadImage: "下载图片",
+      copyFull: "复制全文",
+      exportPost: "导出推文",
+      downloadAll: "下载全部（{n} 张）",
+      imageN: "图片 {n}",
+      original: "原图",
+      quoted: "引用推文",
+      pickCopy: "选择要复制的图片",
+      pickDownload: "选择要下载的图片",
+      copiedImage: "已复制原图",
+      copyImageFail: "无法复制图片，请改用「下载图片」",
+      downloadStartedN: "已下载 {n} 张图片",
+      downloadingN: "正在下载 {n} 张图片…",
+      downloadingOne: "正在下载图片…",
+      downloadedOne: "已下载图片",
+      downloadStarted: "已开始下载原图",
+      noResponse: "扩展程序没有响应，请刷新页面后再试",
+      downloadFail: "浏览器无法开始下载",
+      pickQuality: "选择清晰度",
+      videoReadFail: "读不到这条推文的视频，请稍后再试",
+      noVideo: "这条推文没有可下载的公开视频",
+      video: "视频",
+      highest: "最高",
+      downloadStartedQ: "已开始下载{q}",
+      noId: "找不到这条推文的编号",
+      readingQualities: "正在读取清晰度…",
+      preparingText: "正在整理全文…",
+      copiedPost: "已复制全文",
+      copiedPostTruncated: "已复制全文（长推文仍为折叠状态，只含显示的部分）",
+      copiedArticlePreview: "已复制文章预览（没有完整正文）",
+      postReadFail: "读不到这条推文的内容",
+      clipboardFail: "无法写入剪贴板，请再试一次",
+      preparing: "正在整理内容…",
+      exportedMdPartial: "已导出 Markdown（内容不完整）",
+      exportedMd: "已导出 Markdown",
+      downloadingImage: "正在下载原图 {n}/{total}…",
+      exportedImages: "已导出（含 {n} 张图）",
+      exportedImagesFailed: "已导出（含 {n} 张图，{f} 张读取失败，保留原网址）",
+      exportFail: "导出失败，请再试一次",
+      copyOriginal: "复制原图",
+      downloadOriginal: "下载原图",
+    },
+    en: {
+      downloadVideo: "Download video",
+      copyImage: "Copy image",
+      downloadImage: "Download images",
+      copyFull: "Copy full post",
+      exportPost: "Export post",
+      downloadAll: "Download all ({n})",
+      imageN: "Image {n}",
+      original: "Original",
+      quoted: "Quoted post",
+      pickCopy: "Choose an image to copy",
+      pickDownload: "Choose an image to download",
+      copiedImage: "Image copied",
+      copyImageFail: "Couldn't copy image, try \"Download image\" instead",
+      downloadStartedN: "Downloaded {n} images",
+      downloadingN: "Downloading {n} images...",
+      downloadingOne: "Downloading image...",
+      downloadedOne: "Downloaded image",
+      downloadStarted: "Downloading original image",
+      noResponse: "Extension not responding, please refresh the page and try again",
+      downloadFail: "Browser couldn't start the download",
+      pickQuality: "Choose quality",
+      videoReadFail: "Couldn't read this post's video, please try again later",
+      noVideo: "This post has no downloadable public video",
+      video: "Video",
+      highest: "Best",
+      downloadStartedQ: "Download started{q}",
+      noId: "Couldn't find this post's ID",
+      readingQualities: "Loading qualities…",
+      preparingText: "Preparing full post…",
+      copiedPost: "Post copied",
+      copiedPostTruncated: "Post copied (long post still collapsed, only the visible part)",
+      copiedArticlePreview: "Article preview copied (full text unavailable)",
+      postReadFail: "Couldn't read this post's content",
+      clipboardFail: "Couldn't write to clipboard, please try again",
+      preparing: "Preparing content…",
+      exportedMdPartial: "Exported Markdown (content incomplete)",
+      exportedMd: "Exported Markdown",
+      downloadingImage: "Downloading original image {n}/{total}…",
+      exportedImages: "Exported ({n} images)",
+      exportedImagesFailed: "Exported ({n} images, {f} failed, kept original URLs)",
+      exportFail: "Export failed, please try again",
+      copyOriginal: "Copy original image",
+      downloadOriginal: "Download original image",
+    },
+  };
+  function t(key, vars) {
+    let str = (I18N[uiLang] && I18N[uiLang][key]) || I18N.zh[key] || key;
+    if (vars) for (const k of Object.keys(vars)) str = str.split("{" + k + "}").join(String(vars[k]));
+    return str;
+  }
+  function normalizeUiLang(lang) {
+    return lang === "en" ? "en" : "zh";
+  }
+
   function boot(doc, runtime) {
     const win = doc.defaultView;
     let pending = null; // { article, button, status, hasVideo, at }
@@ -368,7 +471,7 @@
       entry.promise = Promise.resolve()
         .then(() => runtime.sendMessage({ type: "xvd-variants", tweetId: status.id, screenName: status.screenName }))
         .then((result) => {
-          entry.result = result || { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
+          entry.result = result || { ok: false, message: t("noResponse") };
           entry.promise = null;
           entry.at = now();
           // 失败结果也保留一段时间，避免菜单开着时每 0.7 秒重复请求。
@@ -376,7 +479,7 @@
         })
         .catch(() => {
           entry.promise = null;
-          entry.result = { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
+          entry.result = { ok: false, message: t("noResponse") };
           return entry.result;
         });
       variantsCache.set(key, entry);
@@ -524,7 +627,7 @@
 
       const text = doc.createElement("div");
       text.className = "xvd-menu-text";
-      text.textContent = mode === "copy" ? "复制图片" : "下载图片";
+      text.textContent = mode === "copy" ? t("copyImage") : t("downloadImage");
 
       const chevronWrap = doc.createElement("div");
       chevronWrap.className = "xvd-menu-chevron-wrap";
@@ -536,7 +639,7 @@
       const panel = doc.createElement("div");
       panel.className = "xvd-panel xvd-photo-panel";
       panel.setAttribute("role", "group");
-      panel.setAttribute("aria-label", mode === "copy" ? "选择要复制的图片" : "选择要下载的图片");
+      panel.setAttribute("aria-label", mode === "copy" ? t("pickCopy") : t("pickDownload"));
       panel.hidden = true;
 
       const status = doc.createElement("div");
@@ -553,45 +656,26 @@
       root.__xvdState = state;
       keepOpen(root);
 
+      // v1.4.2：「下载图片」单击直接下载这条推文的全部原图，不再展开子菜单。
       const activate = (event) => {
         stop(event);
         const photos = trigger.photos || [];
-        if (photos.length > 1) {
-          setPhotoExpanded(root, !state.expanded);
-          return;
-        }
         if (!photos.length) return;
-        if (mode === "copy") void copyPhoto(root, photos[0]);
-        else void downloadPhotos(root, [photos[0]]);
+        void downloadPhotos(root, photos);
       };
       item.addEventListener("click", activate, true);
       item.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") activate(event);
-        else if (event.key === "ArrowRight" && !state.expanded && (trigger.photos || []).length > 1) {
-          stop(event);
-          setPhotoExpanded(root, true);
-        } else if (event.key === "ArrowLeft" && state.expanded) {
-          stop(event);
-          setPhotoExpanded(root, false);
-        }
       }, true);
       return root;
     }
 
     function refreshPhotoItem(root) {
-      const state = root.__xvdState;
-      const photos = state.trigger.photos || [];
       const chevron = root.querySelector(".xvd-menu-chevron-wrap");
       const item = root.querySelector(".xvd-menu-item");
-      const multi = photos.length > 1;
-      if (chevron) chevron.hidden = !multi;
-      if (multi) {
-        item.setAttribute("aria-haspopup", "true");
-        item.setAttribute("aria-expanded", state.expanded ? "true" : "false");
-      } else {
-        item.removeAttribute("aria-haspopup");
-        item.removeAttribute("aria-expanded");
-      }
+      if (chevron) chevron.hidden = true;
+      item.removeAttribute("aria-haspopup");
+      item.removeAttribute("aria-expanded");
     }
 
     function photoStatus(root, message, isError) {
@@ -644,10 +728,10 @@
           });
         await navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
         if (!root.isConnected) return;
-        photoStatus(root, "已复制原图", false);
+        photoStatus(root, t("copiedImage"), false);
         closeLater(root, 800);
       } catch (error) {
-        let message = "无法复制图片，请改用「下载图片」";
+        let message = t("copyImageFail");
         try {
           const r = await Promise.resolve().then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: photo.url }));
           if (r && !r.ok && r.message) message = r.message;
@@ -665,6 +749,7 @@
       if (state.busy) return;
       state.busy = true;
       const status = state.trigger.status || {};
+      photoStatus(root, photos.length > 1 ? t("downloadingN", { n: photos.length }) : t("downloadingOne"), false);
       let response;
       try {
         response = await runtime.sendMessage({
@@ -674,15 +759,15 @@
           photos: photos.map((p) => ({ url: p.url, filename: p.filename, index: p.index })),
         });
       } catch {
-        response = { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
+        response = { ok: false, message: t("noResponse") };
       }
       state.busy = false;
       if (!root.isConnected) return;
       if (response && response.ok) {
-        photoStatus(root, photos.length > 1 ? `已开始下载 ${photos.length} 张原图` : "已开始下载原图", false);
+        photoStatus(root, photos.length > 1 ? t("downloadStartedN", { n: photos.length }) : t("downloadedOne"), false);
         closeLater(root, 800);
       } else {
-        photoStatus(root, (response && response.message) || "浏览器无法开始下载", true);
+        photoStatus(root, (response && response.message) || t("downloadFail"), true);
       }
     }
 
@@ -731,14 +816,14 @@
         panel.appendChild(row);
       };
       if (state.mode === "download") {
-        addRow(`下载全部（${photos.length} 张）`, "原图", null, () => void downloadPhotos(root, photos), true);
+        addRow(t("downloadAll", { n: photos.length }), t("original"), null, () => void downloadPhotos(root, photos), true);
       }
       photos.forEach((photo, i) => {
-        const meta = [photo.quoted ? "引用推文" : "", photo.width && photo.height ? `${photo.width}×${photo.height}` : ""]
+        const meta = [photo.quoted ? t("quoted") : "", photo.width && photo.height ? `${photo.width}×${photo.height}` : ""]
           .filter(Boolean)
           .join(" · ");
         const thumb = photo.key ? `https://pbs.twimg.com/media/${photo.key}?format=${photo.format || "jpg"}&name=thumb` : null;
-        addRow(`图片 ${i + 1}`, meta, thumb, () => {
+        addRow(t("imageN", { n: i + 1 }), meta, thumb, () => {
           if (state.mode === "copy") void copyPhoto(root, photo);
           else void downloadPhotos(root, [photo]);
         });
@@ -764,7 +849,7 @@
 
       const text = doc.createElement("div");
       text.className = "xvd-menu-text";
-      text.textContent = "下载视频";
+      text.textContent = t("downloadVideo");
 
       const chevronWrap = doc.createElement("div");
       chevronWrap.className = "xvd-menu-chevron-wrap";
@@ -775,7 +860,7 @@
       const panel = doc.createElement("div");
       panel.className = "xvd-panel";
       panel.setAttribute("role", "group");
-      panel.setAttribute("aria-label", "选择清晰度");
+      panel.setAttribute("aria-label", t("pickQuality"));
       panel.hidden = true;
 
       root.append(item, panel);
@@ -815,12 +900,12 @@
       const panel = root.querySelector(".xvd-panel");
       const state = root.__xvdState;
       if (!result || result.ok !== true) {
-        showMessage(panel, (result && result.message) || "读不到这条推文的视频，请稍后再试", true);
+        showMessage(panel, (result && result.message) || t("videoReadFail"), true);
         return;
       }
       const videos = Array.isArray(result.videos) ? result.videos.filter((video) => video.options && video.options.length) : [];
       if (!videos.length) {
-        showMessage(panel, "这条推文没有可下载的公开视频", true);
+        showMessage(panel, t("noVideo"), true);
         return;
       }
       const doc = panel.ownerDocument;
@@ -830,7 +915,7 @@
         if (showTitles) {
           const title = doc.createElement("div");
           title.className = "xvd-group-title";
-          title.textContent = video.title || "视频";
+          title.textContent = video.title || t("video");
           panel.appendChild(title);
         }
         video.options.forEach((option, index) => {
@@ -854,7 +939,7 @@
           if (index === 0 && video.options.length > 1) {
             const tag = doc.createElement("span");
             tag.className = "xvd-option-tag";
-            tag.textContent = "最高";
+            tag.textContent = t("highest");
             row.appendChild(tag);
           }
           row.title = option.filename || "";
@@ -873,18 +958,18 @@
                 url: option.url,
               });
             } catch {
-              response = { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
+              response = { ok: false, message: t("noResponse") };
             }
             state.busy = false;
             row.classList.remove("xvd-option-busy");
             if (!root.isConnected) return;
             if (response && response.ok) {
-              showMessage(panel, `已开始下载${response.quality ? `（${response.quality}）` : ""}`, false);
+              showMessage(panel, t("downloadStartedQ", { q: response.quality ? `（${response.quality}）` : "" }), false);
               win.setTimeout(() => {
                 if (root.isConnected) closeMenu();
               }, 900);
             } else {
-              showMessage(panel, (response && response.message) || "浏览器无法开始下载", true);
+              showMessage(panel, (response && response.message) || t("downloadFail"), true);
             }
           };
           row.addEventListener("click", choose, true);
@@ -907,7 +992,7 @@
       if (!expanded) return;
       const status = state.trigger.status;
       if (!status || !status.id) {
-        showMessage(panel, "找不到这条推文的编号", true);
+        showMessage(panel, t("noId"), true);
         return;
       }
       const entry = prefetch(status);
@@ -915,7 +1000,7 @@
         renderVariants(root, entry.result);
         return;
       }
-      showMessage(panel, "正在读取清晰度…", false);
+      showMessage(panel, t("readingQualities"), false);
       entry.promise?.then((result) => {
         if (root.isConnected && state.expanded) renderVariants(root, result);
       });
@@ -1090,8 +1175,28 @@
       const article = st.article && st.article.isConnected !== false ? st.article : null;
       const status = st.status;
       let post = article ? api.extractPost(article, status) : null;
+      // v1.4.2：折叠长推文、X 文章预览卡、引用了文章预览卡或折叠长推文时，先用公开接口读取完整内容。
+      const quotedOf = (p) => ((p && p.blocks) || []).find((b) => b.t === "quoteTweet") || null;
+      const quotedIncomplete = (p) => {
+        const q = quotedOf(p);
+        return !!(q && (q.partialArticle || q.truncated));
+      };
+      const incomplete = (p) => !p || p.truncated || p.partialArticle || quotedIncomplete(p) || (p.kind !== "article" && !p.blocks.length);
+      if (incomplete(post) && status && status.id && api.mergeFxPost) {
+        try {
+          const res = await runtime.sendMessage({ type: "fetch-full-post", tweetId: status.id, screenName: status.screenName || "" });
+          if (res && res.ok && res.tweet) {
+            const merged = api.mergeFxPost(post, res.tweet);
+            if (merged) post = merged;
+          }
+        } catch {
+          /* 接口不可用时继续用页面内容 */
+        }
+        if (!incomplete(post)) return post;
+      }
       const needsFull = !post || post.truncated || post.partialArticle || (post.kind !== "article" && !post.blocks.length);
-      if (!needsFull || !status || !status.id) return post;
+      if ((!needsFull && !quotedIncomplete(post)) || !status || !status.id) return post;
+      if (!needsFull && quotedIncomplete(post)) return post;
       try {
         const handle = status.screenName && status.screenName !== "i" ? status.screenName : "i";
         const response = await fetch("https://x.com/" + handle + "/status/" + status.id, {
@@ -1155,7 +1260,7 @@
 
       const text = doc.createElement("div");
       text.className = "xvd-menu-text";
-      text.textContent = kind === "copytext" ? "复制全文" : "导出推文";
+      text.textContent = kind === "copytext" ? t("copyFull") : t("exportPost");
       item.append(iconWrap, text);
       root.appendChild(item);
 
@@ -1204,7 +1309,7 @@
       const api = postApi();
       try {
         if (!api) throw new Error("module");
-        actionStatus(root, "正在整理全文…", false);
+        actionStatus(root, t("preparingText"), false);
         // 先在点击事件内开始写入剪贴板，内容以 Promise 传入，避免等待网络后失去用户操作授权。
         const postPromise = resolveFullPost(state.trigger);
         let post = null;
@@ -1245,13 +1350,13 @@
         }
         if (!written) throw new Error("clipboard");
         if (!root.isConnected) return;
-        let message = "已复制全文";
-        if (post.truncated) message = "已复制全文（长推文仍为折叠状态，只含显示的部分）";
-        else if (post.partialArticle) message = "已复制文章预览（没有完整正文）";
+        let message = t("copiedPost");
+        if (post.truncated) message = t("copiedPostTruncated");
+        else if (post.partialArticle) message = t("copiedArticlePreview");
         actionStatus(root, message, false);
         closeLater(root, 1200);
       } catch (error) {
-        if (root.isConnected) actionStatus(root, error && error.message === "post" ? "读不到这条推文的内容" : "无法写入剪贴板，请再试一次", true);
+        if (root.isConnected) actionStatus(root, error && error.message === "post" ? t("postReadFail") : t("clipboardFail"), true);
       } finally {
         state.busy = false;
       }
@@ -1299,7 +1404,7 @@
       const api = postApi();
       try {
         if (!api) throw new Error("module");
-        actionStatus(root, "正在整理内容…", false);
+        actionStatus(root, t("preparing"), false);
         const post = await resolveFullPost(state.trigger);
         if (!post) throw new Error("post");
         const base = baseName(post, state.trigger.status);
@@ -1308,7 +1413,7 @@
           const md = api.renderMarkdown(post, { frontmatter: true });
           saveBlob(new Blob([md], { type: "text/markdown;charset=utf-8" }), base + ".md");
           if (root.isConnected) {
-            actionStatus(root, post.truncated || post.partialArticle ? "已导出 Markdown（内容不完整）" : "已导出 Markdown", false);
+            actionStatus(root, post.truncated || post.partialArticle ? t("exportedMdPartial") : t("exportedMd"), false);
             closeLater(root, 1200);
           }
           return;
@@ -1321,7 +1426,7 @@
         let n = 0;
         for (const img of images) {
           n += 1;
-          if (root.isConnected) actionStatus(root, "正在下载原图 " + n + "/" + images.length + "…", false);
+          if (root.isConnected) actionStatus(root, t("downloadingImage", { n, total: images.length }), false);
           let res = null;
           try {
             res = await runtime.sendMessage({ type: "xvd-fetch-photo", url: img.url });
@@ -1344,13 +1449,13 @@
         saveBlob(new Blob([bytes], { type: "application/zip" }), base + ".zip");
         if (root.isConnected) {
           const count = entries.length - 1;
-          let message = "已导出（含 " + count + " 张图）";
-          if (failed.length) message = "已导出（含 " + count + " 张图，" + failed.length + " 张读取失败，保留原网址）";
+          let message = t("exportedImages", { n: count });
+          if (failed.length) message = t("exportedImagesFailed", { n: count, f: failed.length });
           actionStatus(root, message, failed.length > 0 && count === 0);
           closeLater(root, 1400);
         }
       } catch (error) {
-        if (root.isConnected) actionStatus(root, error && error.message === "post" ? "读不到这条推文的内容" : "导出失败，请再试一次", true);
+        if (root.isConnected) actionStatus(root, error && error.message === "post" ? t("postReadFail") : t("exportFail"), true);
       } finally {
         state.busy = false;
       }
@@ -1365,14 +1470,9 @@
         container.appendChild(root);
       }
       if (st.photos && st.photos.length) {
-        if (!existing("copy")) {
-          const anchor = existing("video");
-          const root = buildPhotoItem(doc, menu, st, "copy");
-          if (anchor) anchor.after(root);
-          else container.appendChild(root);
-        }
+        // v1.4.2：分享菜单不再提供「复制图片」（改为右键图片 →「复制原图」）。
         if (!existing("download")) {
-          const anchor = existing("copy") || existing("video");
+          const anchor = existing("video");
           const root = buildPhotoItem(doc, menu, st, "download");
           if (anchor) anchor.after(root);
           else container.appendChild(root);
@@ -1403,10 +1503,259 @@
       if (video && firstPhoto && (video.compareDocumentPosition(firstPhoto) & 2)) firstPhoto.before(video);
     }
 
+
+    // ---- v1.4.2：在 X 图片的右键菜单（「复制照片链接」）里加入「复制原图」「下载原图」 ----
+    const PHOTO_CONTEXT_MENU_RE = /(copy photo link|copy image address|复制照片链接|复制图片链接|複製照片連結|複製相片連結|複製圖片連結|写真へのリンクをコピー|사진.*링크 복사)/i;
+    let lastPhotoContext = null; // { photo, status, at }
+    let contextToast = null;
+
+    function photoImageFromTarget(target) {
+      if (!target || !target.closest) return null;
+      let img = target.closest("img");
+      if (!img) {
+        const holder = target.closest("[data-testid='tweetPhoto'], a[href*='/photo/']");
+        img = holder ? holder.querySelector("img") : null;
+      }
+      if (!img) return null;
+      const urls = [img.getAttribute("src") || "", img.currentSrc || ""];
+      for (const part of (img.getAttribute("srcset") || "").split(",")) urls.push(part.trim().split(/\s+/)[0]);
+      for (const u of urls) {
+        const n = normalizePhotoUrl(u);
+        if (n) return { img, photo: n };
+      }
+      return null;
+    }
+
+    function photoContextStatus(img) {
+      const link = img.closest("a[href*='/status/']");
+      const fromLink = link ? parseStatusHref(link.getAttribute("href") || "") : null;
+      const article = postContainerOf(img);
+      let status = fromLink;
+      if (!status && article) status = statusFromArticle(article);
+      if (!status) status = statusFromLocation();
+      const m = link ? (link.getAttribute("href") || "").match(/\/photo\/(\d+)/) : null;
+      const index = m ? Number(m[1]) - 1 : 0;
+      return { status: status || {}, index: Number.isInteger(index) && index >= 0 ? index : 0 };
+    }
+
+    function recordPhotoContext(event) {
+      const hit = photoImageFromTarget(event.target);
+      if (!hit) {
+        lastPhotoContext = null;
+        return;
+      }
+      const info = photoContextStatus(hit.img);
+      lastPhotoContext = { photo: { ...hit.photo, index: info.index }, status: info.status, at: Date.now() };
+      schedule();
+      scheduleRetries();
+    }
+
+    function isPhotoContextMenu(menu) {
+      if (menu.querySelector(".xvd-ctx-root")) return true;
+      const text = menu.textContent || "";
+      if (PHOTO_CONTEXT_MENU_RE.test(text)) return true;
+      if (!lastPhotoContext || Date.now() - lastPhotoContext.at > 4000) return false;
+      if (menu.matches("[data-share-menu]") || menu.querySelector("[data-share-menu]")) return false;
+      if (SHARE_MENU_RE.test(text) || MORE_MENU_RE.test(text)) return false;
+      return !!menu.querySelector("[role='menuitem']");
+    }
+
+    function showContextToast(message, isError) {
+      if (contextToast) contextToast.remove();
+      const toast = doc.createElement("div");
+      toast.className = "xvd-toast notranslate" + (isError ? " xvd-toast-error" : "");
+      toast.setAttribute("role", "status");
+      toast.setAttribute("translate", "no");
+      toast.textContent = message;
+      (doc.body || doc.documentElement).appendChild(toast);
+      contextToast = toast;
+      win.setTimeout(() => {
+        if (contextToast === toast) contextToast = null;
+        toast.remove();
+      }, isError ? 2600 : 1400);
+    }
+
+    function buildContextItem(menu, mode) {
+      const root = doc.createElement("div");
+      root.className = "xvd-root xvd-ctx-root notranslate";
+      root.setAttribute("translate", "no");
+      root.dataset.xvdKind = mode === "copy" ? "ctx-copy" : "ctx-download";
+      const item = doc.createElement("div");
+      item.className = "xvd-menu-item";
+      item.setAttribute("role", "menuitem");
+      item.setAttribute("tabindex", "0");
+      const iconWrap = doc.createElement("div");
+      iconWrap.className = "xvd-menu-icon-wrap";
+      iconWrap.appendChild(svgIcon(doc, mode === "copy" ? COPY_ICON : DOWNLOAD_ICON, "xvd-menu-icon"));
+      const text = doc.createElement("div");
+      text.className = "xvd-menu-text";
+      text.textContent = mode === "copy" ? t("copyOriginal") : t("downloadOriginal");
+      item.append(iconWrap, text);
+      root.appendChild(item);
+      const sample = nativeItems(menu)[0] || null;
+      adoptNativeStyles(item, sample);
+      if (sample && win) {
+        const scs = win.getComputedStyle(sample);
+        if (scs.display === "flex" || scs.display === "grid") item.style.display = scs.display;
+      }
+      markTheme(root, sample || menuRoot(menu));
+      keepOpen(root);
+      const state = { mode, busy: false };
+      root.__xvdState = state;
+      const activate = (event) => {
+        stop(event);
+        const ctx = menu.__xvdCtx || null;
+        if (!ctx || state.busy) return;
+        if (mode === "copy") void copyContextPhoto(root, ctx);
+        else void downloadContextPhoto(root, ctx);
+      };
+      item.addEventListener("click", activate, true);
+      item.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") activate(event);
+      }, true);
+      return root;
+    }
+
+    async function copyContextPhoto(root, ctx) {
+      const state = root.__xvdState;
+      state.busy = true;
+      try {
+        if (!navigator.clipboard || typeof navigator.clipboard.write !== "function" || typeof ClipboardItem === "undefined") throw new Error("clipboard");
+        const pngPromise = Promise.resolve()
+          .then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: ctx.photo.url }))
+          .then((res) => {
+            if (!res || !res.ok || !res.dataUrl) throw new Error((res && res.message) || "fetch");
+            return dataUrlToPngBlob(res.dataUrl);
+          });
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
+        closeMenu();
+        showContextToast(t("copiedImage"), false);
+      } catch (error) {
+        let message = t("copyImageFail");
+        try {
+          const r = await Promise.resolve().then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: ctx.photo.url }));
+          if (r && !r.ok && r.message) message = r.message;
+        } catch {
+          /* 保留默认提示 */
+        }
+        showContextToast(message, true);
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    async function downloadContextPhoto(root, ctx) {
+      const state = root.__xvdState;
+      state.busy = true;
+      const status = ctx.status || {};
+      let response;
+      try {
+        response = await runtime.sendMessage({
+          type: "xvd-download-photo",
+          tweetId: status.id,
+          screenName: status.screenName,
+          photos: [{ url: ctx.photo.url, index: ctx.photo.index }],
+        });
+      } catch {
+        response = { ok: false, message: t("noResponse") };
+      }
+      state.busy = false;
+      if (response && response.ok) {
+        closeMenu();
+        showContextToast(t("downloadStarted"), false);
+      } else {
+        showContextToast((response && response.message) || t("downloadFail"), true);
+      }
+    }
+
+    function ensurePhotoContextItems(menu) {
+      if (lastPhotoContext && Date.now() - lastPhotoContext.at < 15000) {
+        if (!menu.__xvdCtx || menu.__xvdCtx.at !== lastPhotoContext.at) menu.__xvdCtx = lastPhotoContext;
+      }
+      if (!menu.__xvdCtx) return;
+      const existingCopy = menu.querySelector(".xvd-ctx-root[data-xvd-kind='ctx-copy']");
+      const existingDl = menu.querySelector(".xvd-ctx-root[data-xvd-kind='ctx-download']");
+      const items = nativeItems(menu);
+      const anchorItem = items.find((it) => PHOTO_CONTEXT_MENU_RE.test(it.textContent || "")) || null;
+      const container = insertionContainer(menu);
+      const wrapOf = (node) => {
+        let w = node;
+        while (w.parentElement && w.parentElement !== container && w.parentElement !== menu && w.parentElement.children.length === 1) w = w.parentElement;
+        return w;
+      };
+      let copyRoot = existingCopy;
+      if (!copyRoot) {
+        copyRoot = buildContextItem(menu, "copy");
+        if (anchorItem) wrapOf(anchorItem).after(copyRoot);
+        else container.appendChild(copyRoot);
+      }
+      if (!existingDl) copyRoot.after(buildContextItem(menu, "download"));
+    }
+
+    function scanPhotoContextMenus() {
+      for (const menu of candidateMenus()) {
+        if (menu.closest(".xvd-root")) continue;
+        if (!menu.querySelector("[role='menuitem']")) continue;
+        if (!isPhotoContextMenu(menu)) continue;
+        ensurePhotoContextItems(menu);
+      }
+    }
+
+    // ---- v1.4.2：界面语言 ----
+    function relabelAll() {
+      for (const root of doc.querySelectorAll(".xvd-root")) {
+        const kind = root.dataset.xvdKind;
+        const text = root.querySelector(".xvd-menu-text");
+        if (!text) continue;
+        if (kind === "video") text.textContent = t("downloadVideo");
+        else if (kind === "copy") text.textContent = t("copyImage");
+        else if (kind === "download") text.textContent = t("downloadImage");
+        else if (kind === "copytext") text.textContent = t("copyFull");
+        else if (kind === "export") text.textContent = t("exportPost");
+        else if (kind === "ctx-copy") text.textContent = t("copyOriginal");
+        else if (kind === "ctx-download") text.textContent = t("downloadOriginal");
+        const panel = root.querySelector(".xvd-photo-panel");
+        if (panel && (kind === "copy" || kind === "download")) {
+          panel.setAttribute("aria-label", kind === "copy" ? t("pickCopy") : t("pickDownload"));
+          if (!panel.hidden && root.__xvdState) setPhotoExpanded(root, true);
+        }
+      }
+    }
+
+    function applyUiLang(lang) {
+      const next = normalizeUiLang(lang);
+      if (next === uiLang) return;
+      uiLang = next;
+      relabelAll();
+    }
+
+    function loadUiLang() {
+      try {
+        if (typeof chrome === "undefined" || !chrome.storage) return;
+        const sync = chrome.storage.sync;
+        if (sync) {
+          Promise.resolve(sync.get({ uiLang: "zh" }))
+            .then((saved) => {
+              if (saved) applyUiLang(saved.uiLang);
+            })
+            .catch(() => {});
+        }
+        if (chrome.storage.onChanged) {
+          chrome.storage.onChanged.addListener((changes, areaName) => {
+            if (changes.uiLang && (!areaName || areaName === "sync" || areaName === "local")) applyUiLang(changes.uiLang.newValue);
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
     function scan() {
+      scanPhotoContextMenus();
       for (const menu of candidateMenus()) {
         if (menu.closest(".xvd-root")) continue;
         if (!menu.querySelector("[role='menuitem']") && !menu.querySelector("[role='menu']")) continue;
+        if (isPhotoContextMenu(menu)) continue;
         if (!isShareMenu(menu, pending)) continue;
         const trigger = resolveTrigger(menu);
         if (!trigger || !trigger.status || !trigger.status.id) continue;
@@ -1461,6 +1810,9 @@
         }
       }, 30);
     }
+
+    doc.addEventListener("contextmenu", recordPhotoContext, true);
+    loadUiLang();
 
     const observer = new MutationObserver(schedule);
     observer.observe(doc.documentElement || doc, {

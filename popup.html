@@ -3,33 +3,43 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>X 视频下载・图片・翻译・框选截图</title>
+    <title>X 助手</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <h1>X 视频下载・图片・翻译・框选截图</h1>
+    <header class="head">
+      <h1 id="title">X 助手</h1>
+      <div class="seg" role="group" aria-label="界面语言 / UI language" id="uiLang">
+        <button type="button" data-lang="zh" aria-pressed="true">中文</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </header>
 
-    <button type="button" id="screenshotBtn" class="primary">框选截图 (Alt+Shift+A)</button>
+    <button type="button" id="screenshotBtn" class="primary">
+      <span class="btn-label" id="screenshotLabel">框选截图</span>
+      <kbd class="keycap" id="shortcutKey">Alt+A</kbd>
+    </button>
     <p class="note" id="screenshotMsg" hidden></p>
 
-    <label class="row">
-      <span>自动中英对照翻译英文推文</span>
-      <input type="checkbox" id="autoTranslate" checked />
-    </label>
+    <section class="card">
+      <div class="row">
+        <label for="autoTranslate" id="autoLabel">自动双语翻译</label>
+        <span class="switch">
+          <input type="checkbox" id="autoTranslate" role="switch" checked />
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </div>
+      <div class="row">
+        <label for="targetLang" id="langLabel">译文语言</label>
+        <select id="targetLang">
+          <option value="zh-CN">简体中文</option>
+          <option value="zh-TW">繁體中文</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+    </section>
 
-    <label class="row">
-      <span>译文语言</span>
-      <select id="targetLang">
-        <option value="zh-CN">简体中文</option>
-        <option value="zh-TW">繁体中文</option>
-      </select>
-    </label>
-
-    <hr />
-    <p>下载视频：在有视频的推文下方点击「分享」，菜单里点击「下载视频」，再选清晰度。</p>
-    <p>图片：在有图片的推文下方点击「分享」，菜单里点击「复制图片」或「下载图片」，可获取原图。</p>
-    <p>中英对照：英文推文下方会显示中文译文，原文保留；点击「收起译文」可折叠单条译文。关闭自动翻译后，可点击推文下方的「翻译（中英对照）」。</p>
-    <p class="note">设置变更会立即应用到已打开的 X 标签页。这不是 X 官方功能。</p>
+    <p class="foot" id="foot">在 X 推文「分享」菜单中使用下载与导出</p>
     <script src="popup.js"></script>
   </body>
 </html>

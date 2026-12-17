@@ -25,6 +25,19 @@
     return null;
   }
 
+  function normalizeLang(lang) {
+    return lang === "zh-TW" || lang === "en" ? lang : "zh-CN";
+  }
+
+  function normalizeUiLang(lang) {
+    return lang === "en" ? "en" : "zh";
+  }
+
+  const UI_STRINGS = {
+    zh: { manual: "翻译（中英对照）", hide: "收起译文", show: "显示译文", loading: "翻译中…", error: "翻译失败", retry: "重试", updated: "扩展程序已更新，请刷新页面" },
+    en: { manual: "Translate", hide: "Hide translation", show: "Show translation", loading: "Translating…", error: "Translation failed", retry: "Retry", updated: "Extension updated, please refresh the page" },
+  };
+
   // 判断是否值得翻译：去掉网址、@账号、#话题、表情、数字和标点后，
   // 至少要有 4 个拉丁字母，而且中文字不能占（中文 + 拉丁字母）的 20% 以上。
   function shouldTranslateText(text) {
@@ -40,6 +53,41 @@
     if (han + latin > 0 && han / (han + latin) >= 0.2) return false;
     if (kana >= 2 || hangul >= 2) return false;
     return true;
+  }
+
+  const EN_STOPWORDS = new Set(
+    ("the a an and or but if of to in on at for with from by as is are was were be been being this that these those it its it's i you he she we they my your our their me him her us them not no do does did have has had can could will would should may might just than then so there here what when where who which why how all any some more most other into about over after before also only very new up out get got make made like one two time people")
+      .split(" ")
+  );
+
+  // 译文语言为 English 时：跳过本来就是英文的推文，翻译中文、日文、韩文、其他文字或非英文拉丁语系的推文。
+  function shouldTranslateToEnglish(text, langHint) {
+    const hint = String(langHint || "").toLowerCase();
+    if (/^en(-|$)/.test(hint)) return false;
+    let s = String(text || "");
+    s = s.replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:www\.)\S+/gi, " ").replace(/\bpic\.(?:x|twitter)\.com\/\S+/gi, " ");
+    s = s.replace(/[@＠][\w_]+/g, " ").replace(/[#＃][\p{L}\p{N}_]+/gu, " ");
+    s = s.replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u200d\ufe0f]/gu, " ");
+    const han = (s.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g) || []).length;
+    const kana = (s.match(/[\u3040-\u30ff]/g) || []).length;
+    const hangul = (s.match(/[\uac00-\ud7af]/g) || []).length;
+    const latin = (s.match(/[A-Za-z\u00c0-\u024f]/g) || []).length;
+    const letters = (s.match(/\p{L}/gu) || []).length;
+    const other = letters - han - kana - hangul - latin;
+    if (han + kana + hangul >= 2) return true;
+    if (other >= 2) return true;
+    if (hint && hint !== "und" && hint !== "qme" && hint !== "zxx" && hint !== "qam" && hint !== "art") return latin + han >= 2;
+    if (latin < 2) return false;
+    if (/[\u00c0-\u024f]/.test(s)) return true;
+    const words = s.toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) || [];
+    if (!words.length) return false;
+    const hits = words.filter((w) => EN_STOPWORDS.has(w)).length;
+    if (hits >= 2 || (hits >= 1 && hits / words.length >= 0.15)) return false;
+    return true;
+  }
+
+  function shouldTranslateFor(text, targetLang, langHint) {
+    return normalizeLang(targetLang) === "en" ? shouldTranslateToEnglish(text, langHint) : shouldTranslateText(text);
   }
 
   // 取出推文文字，保留换行。
@@ -76,6 +124,20 @@
   function boot(doc, runtime) {
     const win = doc.defaultView;
     const settings = { ...DEFAULTS };
+    let settingsReady = false;
+    let uiLang = "zh";
+    function ui(key) {
+      return (UI_STRINGS[uiLang] || UI_STRINGS.zh)[key];
+    }
+    function applyUiLang(lang) {
+      const next = normalizeUiLang(lang);
+      if (next === uiLang) return;
+      uiLang = next;
+      for (const el of known) {
+        const st = states.get(el);
+        if (st) render(st);
+      }
+    }
     const states = new WeakMap(); // textEl -> state
     const known = new Set(); // textEl
     const queue = [];
@@ -178,13 +240,13 @@
         body.textContent = "";
         body.hidden = true;
         toggle.hidden = false;
-        toggle.textContent = "翻译（中英对照）";
+        toggle.textContent = ui("manual");
         return;
       }
       if (st.status === "loading") {
         root.hidden = false;
         body.hidden = false;
-        body.textContent = "翻译中…";
+        body.textContent = ui("loading");
         toggle.hidden = true;
         return;
       }
@@ -192,9 +254,9 @@
         root.hidden = false;
         root.classList.add("xvdt-error");
         body.hidden = false;
-        body.textContent = st.error || "翻译失败";
+        body.textContent = st.error || ui("error");
         toggle.hidden = false;
-        toggle.textContent = "重试";
+        toggle.textContent = ui("retry");
         return;
       }
       if (st.status === "done") {
@@ -203,12 +265,12 @@
           body.hidden = true;
           body.textContent = "";
           toggle.hidden = false;
-          toggle.textContent = "显示译文";
+          toggle.textContent = ui("show");
         } else {
           body.hidden = false;
           body.textContent = st.translated || "";
           toggle.hidden = false;
-          toggle.textContent = "收起译文";
+          toggle.textContent = ui("hide");
         }
         return;
       }
@@ -240,7 +302,7 @@
         render(st);
         return;
       }
-      if (!shouldTranslateText(text)) {
+      if (!shouldTranslateFor(text, settings.targetLang, st.textEl.getAttribute("lang"))) {
         st.status = "skip";
         render(st);
         return;
@@ -292,7 +354,7 @@
         try {
           result = await runtime.sendMessage({ type: "xvd-translate", text, targetLang: lang });
         } catch {
-          result = { ok: false, message: "扩展程序已更新，请刷新页面" };
+          result = { ok: false, message: ui("updated") };
         }
       }
       inflight--;
@@ -307,7 +369,7 @@
         render(st);
       } else {
         st.status = "error";
-        st.error = (result && result.message) || "翻译失败";
+        st.error = (result && result.message) || ui("error");
         render(st);
       }
       pump();
@@ -323,6 +385,8 @@
     }
 
     function processAll(rootNode) {
+      // 先读完已保存的设置（译文语言、自动翻译）再处理，避免用默认设置误翻译。
+      if (!settingsReady && storageArea()) return;
       for (const el of candidates(rootNode || doc)) {
         const st = ensureUI(el);
         if (!io) st.visible = true;
@@ -387,7 +451,7 @@
         settings.autoTranslate = next.autoTranslate;
         changed = true;
       }
-      const lang = next.targetLang === "zh-TW" ? "zh-TW" : next.targetLang === "zh-CN" ? "zh-CN" : null;
+      const lang = next.targetLang === undefined ? null : normalizeLang(next.targetLang);
       if (lang && lang !== settings.targetLang) {
         settings.targetLang = lang;
         changed = true;
@@ -399,18 +463,35 @@
     if (area) {
       Promise.resolve(area.get(DEFAULTS))
         .then((saved) => {
+          settingsReady = true;
           if (saved) applySettings(saved);
           processAll(doc);
         })
-        .catch(() => processAll(doc));
+        .catch(() => {
+          settingsReady = true;
+          processAll(doc);
+        });
       try {
         chrome.storage.onChanged.addListener((changes, areaName) => {
+          if (changes.uiLang && (!areaName || areaName === "sync" || areaName === "local")) applyUiLang(changes.uiLang.newValue);
           if (areaName && areaName !== "local") return;
           const next = {};
           if (changes.autoTranslate) next.autoTranslate = changes.autoTranslate.newValue;
           if (changes.targetLang) next.targetLang = changes.targetLang.newValue;
           applySettings(next);
         });
+      } catch {
+        /* ignore */
+      }
+      try {
+        const sync = chrome.storage && chrome.storage.sync;
+        if (sync) {
+          Promise.resolve(sync.get({ uiLang: "zh" }))
+            .then((saved) => {
+              if (saved) applyUiLang(saved.uiLang);
+            })
+            .catch(() => {});
+        }
       } catch {
         /* ignore */
       }
@@ -436,6 +517,6 @@
     return globalThis.__XVDT_STARTED;
   }
 
-  globalThis.__XVDT_API = { shouldTranslateText, textOf };
+  globalThis.__XVDT_API = { shouldTranslateText, shouldTranslateToEnglish, shouldTranslateFor, normalizeLang, textOf };
   start();
 })();

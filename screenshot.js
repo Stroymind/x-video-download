@@ -7,6 +7,26 @@
 
   const MIN_SIZE = 3;
 
+  // v1.4.2：界面语言（chrome.storage.sync 的 uiLang，默认 zh）。
+  const SHOT_STRINGS = {
+    zh: { hint: "拖动鼠标框选范围 · Esc 取消", copy: "复制", download: "下载", reselect: "重选", cancel: "取消", copied: "已复制截图", copyFail: "无法复制截图，请改用「下载」", downloadStarted: "已开始下载截图", downloadFail: "下载失败" },
+    en: { hint: "Drag to select an area · Esc to cancel", copy: "Copy", download: "Download", reselect: "Reselect", cancel: "Cancel", copied: "Screenshot copied", copyFail: "Couldn't copy screenshot, try \"Download\" instead", downloadStarted: "Screenshot download started", downloadFail: "Download failed" },
+  };
+  let shotLang = "zh";
+  function st(key) {
+    return (SHOT_STRINGS[shotLang] || SHOT_STRINGS.zh)[key];
+  }
+  async function loadShotLang() {
+    try {
+      const sync = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.sync || chrome.storage.local : null;
+      if (!sync) return "zh";
+      const saved = await sync.get({ uiLang: "zh" });
+      return saved && saved.uiLang === "en" ? "en" : "zh";
+    } catch {
+      return "zh";
+    }
+  }
+
   // 依屏幕缩放比例，把 CSS 像素的选取范围换算成截图图片上的像素范围。
   function cropRect(sel, naturalWidth, naturalHeight, viewWidth, viewHeight) {
     const sx = naturalWidth / viewWidth;
@@ -43,7 +63,8 @@
 
   let active = null;
 
-  function show(dataUrl) {
+  function show(dataUrl, lang) {
+    shotLang = lang === "en" ? "en" : "zh";
     if (active) active.close();
     const doc = document;
     const host = doc.createElement("div");
@@ -86,7 +107,7 @@
     selBox.appendChild(size);
     const hint = doc.createElement("div");
     hint.className = "hint";
-    hint.textContent = "拖动鼠标框选范围 · Esc 取消";
+    hint.textContent = st("hint");
     const bar = doc.createElement("div");
     bar.className = "bar";
     const toast = doc.createElement("div");
@@ -182,10 +203,10 @@
         });
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
         bar.style.display = "none";
-        showToast("已复制截图");
+        showToast(st("copied"));
         setTimeout(close, 700);
       } catch {
-        showToast("无法复制截图，请改用「下载」");
+        showToast(st("copyFail"));
         setTimeout(() => (toast.style.display = "none"), 1500);
       }
     }
@@ -203,18 +224,18 @@
         const res = await chrome.runtime.sendMessage({ type: "xvd-download-screenshot", dataUrl: dataUrlOut });
         if (!res || !res.ok) throw new Error("download");
         bar.style.display = "none";
-        showToast("已开始下载截图");
+        showToast(st("downloadStarted"));
         setTimeout(close, 700);
       } catch {
-        showToast("下载失败");
+        showToast(st("downloadFail"));
         setTimeout(() => (toast.style.display = "none"), 1500);
       }
     }
 
-    mkBtn("复制", "primary", () => void copy());
-    mkBtn("下载", "", () => void download());
-    mkBtn("重选", "", reset);
-    mkBtn("取消", "", close);
+    mkBtn(st("copy"), "primary", () => void copy());
+    mkBtn(st("download"), "", () => void download());
+    mkBtn(st("reselect"), "", reset);
+    mkBtn(st("cancel"), "", close);
 
     wrap.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
@@ -285,11 +306,14 @@
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.type !== "xvd-screenshot-show" || typeof message.dataUrl !== "string") return;
-    try {
-      show(message.dataUrl);
-      sendResponse({ ok: true });
-    } catch (error) {
-      sendResponse({ ok: false, message: String(error) });
-    }
+    loadShotLang().then((lang) => {
+      try {
+        show(message.dataUrl, lang);
+        sendResponse({ ok: true });
+      } catch (error) {
+        sendResponse({ ok: false, message: String(error) });
+      }
+    });
+    return true;
   });
 })();

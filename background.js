@@ -263,7 +263,7 @@ function translateFail(error) {
 }
 
 function normalizeLang(lang) {
-  return lang === "zh-TW" ? "zh-TW" : "zh-CN";
+  return lang === "zh-TW" || lang === "en" ? lang : "zh-CN";
 }
 
 function parseGtx(data) {
@@ -409,7 +409,7 @@ async function handleFetchPhoto(message) {
 
 async function handleDownloadPhoto(message) {
   const list = Array.isArray(message.photos) ? message.photos : [{ url: message.url, filename: message.filename, index: message.index }];
-  if (!list.length || list.length > 10) return photoFail("photo-url");
+  if (!list.length || list.length > 40) return photoFail("photo-url");
   const items = [];
   for (const item of list) {
     const norm = normalizePhotoUrl(typeof item?.url === "string" ? item.url : "");
@@ -477,6 +477,58 @@ if (chrome.commands && chrome.commands.onCommand) {
   });
 }
 
+
+// ---- v1.4.2：读取完整推文 / X 文章（公开 FxTwitter 接口），用于补全折叠长推文与文章预览卡 ----
+
+const FX_CACHE_MS = 5 * 60 * 1000;
+const fxCache = new Map();
+
+function articleHasBlocks(article) {
+  return !!(article && article.content && Array.isArray(article.content.blocks) && article.content.blocks.length);
+}
+
+async function fetchFxTweet(id, screenName) {
+  const hit = fxCache.get(id);
+  if (hit && Date.now() - hit.at < FX_CACHE_MS) return hit.tweet;
+  const urls = ["https://api.fxtwitter.com/i/status/" + id];
+  if (screenName && /^[A-Za-z0-9_]{1,15}$/.test(screenName) && screenName !== "i") urls.push("https://api.fxtwitter.com/" + screenName + "/status/" + id);
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        credentials: "omit",
+        cache: "no-store",
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) continue;
+      const data = await response.json();
+      if (data && data.tweet && typeof data.tweet === "object") {
+        fxCache.set(id, { at: Date.now(), tweet: data.tweet });
+        while (fxCache.size > 50) fxCache.delete(fxCache.keys().next().value);
+        return data.tweet;
+      }
+    } catch {
+      /* 尝试下一个地址 */
+    }
+  }
+  return null;
+}
+
+async function handleFetchFullPost(message) {
+  const id = String(message.tweetId || "");
+  if (!/^\d{5,22}$/.test(id)) return { ok: false, error: "bad-id" };
+  const tweet = await fetchFxTweet(id, typeof message.screenName === "string" ? message.screenName : "");
+  if (!tweet) return { ok: false, error: "missing" };
+  // 引用的 X 文章若没有正文 blocks，再读取被引用的文章推文。
+  const quote = tweet.quote;
+  if (quote && quote.article && !articleHasBlocks(quote.article) && /^\d{5,22}$/.test(String(quote.id || ""))) {
+    const full = await fetchFxTweet(String(quote.id), quote.author && quote.author.screen_name);
+    if (full && articleHasBlocks(full.article)) quote.article = full.article;
+  }
+  return { ok: true, tweet };
+}
+
 const HANDLERS = {
   "xvd-download": handleDownload,
   "xvd-variants": handleVariants,
@@ -486,6 +538,7 @@ const HANDLERS = {
   "xvd-download-photo": handleDownloadPhoto,
   "xvd-start-screenshot": (message, sender) => startScreenshot(sender),
   "xvd-download-screenshot": handleDownloadScreenshot,
+  "fetch-full-post": handleFetchFullPost,
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

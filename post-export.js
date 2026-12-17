@@ -594,7 +594,10 @@
     }
     if (url && !(card && !articleTitle)) blocks.push({ t: "p", c: [{ t: "link", href: url, c: [{ t: "text", v: url }] }], quotedLink: true });
     if (!blocks.length) return null;
-    return { t: "quoteTweet", author, url, blocks, articleTitle };
+    // v1.4.2：引用的是 X 文章预览卡，或引用的长推文被折叠时，需要补全完整内容。
+    const partialArticle = !!card;
+    const truncated = !card && !!textEl && hasShowMore(q, textEl);
+    return { t: "quoteTweet", author, url, blocks, articleTitle, id: st ? st.id : "", screenName: st ? st.screenName : "", partialArticle, truncated };
   }
 
   // ---------- X Article ----------
@@ -940,8 +943,358 @@
     return out.filter(Boolean).join("\n");
   }
 
+
+  // ---------- v1.4.2：用公开接口（FxTwitter）返回的完整数据补全折叠长推文 / X 文章 ----------
+
+  function fxImage(raw) {
+    const n = normalizeImage(raw);
+    if (n) return n;
+    return null;
+  }
+
+  function fxEntityMap(content) {
+    const map = new Map();
+    const em = content && content.entityMap;
+    if (Array.isArray(em)) {
+      em.forEach((e, i) => {
+        if (!e) return;
+        const key = e.key !== undefined ? e.key : i;
+        map.set(String(key), e.value || e);
+      });
+    } else if (em && typeof em === "object") {
+      for (const k of Object.keys(em)) {
+        const e = em[k];
+        if (e) map.set(String(k), e.value || e);
+      }
+    }
+    return map;
+  }
+
+  function fxMediaIndex(article) {
+    const map = new Map();
+    for (const m of (article && article.media_entities) || []) {
+      if (!m) continue;
+      const info = m.media_info || {};
+      const url = info.original_img_url || m.media_url_https || m.url || "";
+      if (m.media_id) map.set(String(m.media_id), { url, info });
+      if (m.id) map.set(String(m.id), { url, info });
+    }
+    return map;
+  }
+
+  function wrapStyle(node, style) {
+    const st = String(style || "").toUpperCase();
+    if (st === "BOLD") return { t: "strong", c: [node] };
+    if (st === "ITALIC") return { t: "em", c: [node] };
+    if (st === "STRIKETHROUGH") return { t: "del", c: [node] };
+    return node;
+  }
+
+  // 把 Draft.js block 的文字按 inlineStyleRanges / entityRanges 切成行内节点。
+  function fxInline(block, entities) {
+    const text = String(block.text || "");
+    const len = text.length;
+    const styles = (block.inlineStyleRanges || []).filter((r) => r && r.length > 0);
+    const ranges = (block.entityRanges || []).filter((r) => r && r.length > 0);
+    const points = new Set([0, len]);
+    for (const r of [...styles, ...ranges]) {
+      points.add(Math.max(0, Math.min(len, r.offset)));
+      points.add(Math.max(0, Math.min(len, r.offset + r.length)));
+    }
+    const cuts = [...points].sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const a = cuts[i];
+      const b = cuts[i + 1];
+      if (b <= a) continue;
+      const piece = text.slice(a, b);
+      const active = styles.filter((r) => r.offset <= a && r.offset + r.length >= b).map((r) => String(r.style || "").toUpperCase());
+      let node;
+      if (active.includes("CODE")) node = { t: "code", v: piece };
+      else node = { t: "text", v: piece };
+      for (const st of ["STRIKETHROUGH", "ITALIC", "BOLD"]) if (active.includes(st)) node = wrapStyle(node, st);
+      const ent = ranges.find((r) => r.offset <= a && r.offset + r.length >= b);
+      if (ent) {
+        const e = entities.get(String(ent.key));
+        const url = e && e.data && (e.data.url || e.data.href);
+        if (e && String(e.type).toUpperCase() === "LINK" && url) node = { t: "link", href: absoluteUrl(url, "https://x.com") || url, c: [node] };
+      }
+      // 合并相邻同样式文本
+      const last = out[out.length - 1];
+      if (last && last.t === "text" && node.t === "text") last.v += node.v;
+      else out.push(node);
+    }
+    return out;
+  }
+
+  function fxMarkdownToBlocks(md) {
+    const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+    const out = [];
+    let para = [];
+    let code = null;
+    const flush = () => {
+      if (para.length) out.push({ t: "p", c: [{ t: "text", v: para.join("\n") }] });
+      para = [];
+    };
+    for (const line of lines) {
+      if (/^\s*(```|~~~)/.test(line)) {
+        if (code) {
+          out.push({ t: "code", v: code.lines.join("\n"), lang: code.lang });
+          code = null;
+        } else {
+          flush();
+          code = { lines: [], lang: line.replace(/^\s*(```|~~~)/, "").trim() };
+        }
+        continue;
+      }
+      if (code) {
+        code.lines.push(line);
+        continue;
+      }
+      const h = line.match(/^(#{1,6})\s+(.*)$/);
+      if (h) {
+        flush();
+        out.push({ t: "h", level: Math.min(6, Math.max(2, h[1].length)), c: [{ t: "text", v: h[2] }] });
+        continue;
+      }
+      if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+        flush();
+        out.push({ t: "hr" });
+        continue;
+      }
+      if (!line.trim()) {
+        flush();
+        continue;
+      }
+      para.push(line);
+    }
+    if (code) out.push({ t: "code", v: code.lines.join("\n"), lang: code.lang });
+    flush();
+    return out;
+  }
+
+  function fxAtomic(block, entities, media) {
+    const out = [];
+    for (const r of block.entityRanges || []) {
+      const e = entities.get(String(r.key));
+      if (!e) continue;
+      const type = String(e.type || "").toUpperCase();
+      const data = e.data || {};
+      if (type === "MEDIA") {
+        for (const item of data.mediaItems || []) {
+          const hit = media.get(String(item.mediaId));
+          const img = hit ? fxImage(hit.url) : null;
+          if (img) out.push({ t: "img", img, alt: "" });
+        }
+      } else if (type === "DIVIDER") {
+        out.push({ t: "hr" });
+      } else if (type === "MARKDOWN" || type === "CODE") {
+        if (typeof data.markdown === "string") out.push(...fxMarkdownToBlocks(data.markdown));
+        else if (typeof data.code === "string") out.push({ t: "code", v: data.code, lang: data.language || "" });
+      } else if (type === "TWEET") {
+        const id = data.tweetId || data.id;
+        if (id) {
+          const url = "https://x.com/i/status/" + id;
+          out.push({ t: "p", c: [{ t: "link", href: url, c: [{ t: "text", v: url }] }] });
+        }
+      } else if (type === "LINK" && data.url) {
+        out.push({ t: "p", c: [{ t: "link", href: data.url, c: [{ t: "text", v: data.url }] }] });
+      }
+    }
+    return out;
+  }
+
+  // Draft.js article.content → 内部块。返回 { blocks, count }。
+  function fxArticleBlocks(article) {
+    const content = (article && article.content) || {};
+    const entities = fxEntityMap(content);
+    const media = fxMediaIndex(article);
+    const blocks = [];
+    let list = null;
+    const src = Array.isArray(content.blocks) ? content.blocks : [];
+    for (const b of src) {
+      if (!b) continue;
+      const type = String(b.type || "unstyled");
+      if (type === "unordered-list-item" || type === "ordered-list-item") {
+        const ordered = type === "ordered-list-item";
+        if (!list || list.ordered !== ordered) {
+          list = { t: "list", ordered, items: [] };
+          blocks.push(list);
+        }
+        list.items.push([{ t: "p", c: fxInline(b, entities) }]);
+        continue;
+      }
+      list = null;
+      if (type === "atomic") {
+        blocks.push(...fxAtomic(b, entities, media));
+        continue;
+      }
+      const text = String(b.text || "");
+      if (type === "header-one" || type === "header-two") {
+        if (text.trim()) blocks.push({ t: "h", level: 2, c: fxInline(b, entities) });
+        continue;
+      }
+      if (/^header-/.test(type)) {
+        if (text.trim()) blocks.push({ t: "h", level: 3, c: fxInline(b, entities) });
+        continue;
+      }
+      if (type === "blockquote") {
+        blocks.push({ t: "quote", blocks: [{ t: "p", c: fxInline(b, entities) }] });
+        continue;
+      }
+      if (type === "code-block") {
+        blocks.push({ t: "code", v: text, lang: (b.data && b.data.language) || "" });
+        continue;
+      }
+      if (!text.trim() && !(b.entityRanges || []).length) continue; // 空段落只是间距
+      blocks.push({ t: "p", c: fxInline(b, entities) });
+    }
+    return { blocks, count: src.length };
+  }
+
+  function fxArticleHasContent(article) {
+    return !!(article && article.content && Array.isArray(article.content.blocks) && article.content.blocks.length);
+  }
+
+  function fxTweetBlocks(tweet) {
+    const blocks = [];
+    let clean = String(tweet.text || "");
+    const facets = (tweet.raw_text && tweet.raw_text.facets) || [];
+    for (const f of facets) {
+      if (f && f.type === "url" && f.original && f.replacement) clean = clean.split(f.original).join(f.replacement);
+    }
+    // 去掉结尾的媒体 / 引用 / 文章链接（它们会单独呈现）
+    clean = clean.replace(/\s*(https?:\/\/t\.co\/\w+|https?:\/\/pic\.(?:x|twitter)\.com\/\w+|https?:\/\/(?:x|twitter)\.com\/i\/article\/\d+)\s*$/g, "");
+    clean = clean.replace(/\r\n?/g, "\n");
+    for (const para of clean.split(/\n{2,}/)) {
+      if (!para.trim()) continue;
+      const c = [];
+      para.split("\n").forEach((line, i) => {
+        if (i > 0) c.push({ t: "br" });
+        if (line) c.push({ t: "text", v: line });
+      });
+      blocks.push({ t: "p", c });
+    }
+    const photos = (tweet.media && (tweet.media.photos || (tweet.media.all || []).filter((m) => m.type === "photo"))) || [];
+    for (const p of photos) {
+      const img = fxImage(p.url);
+      if (img) blocks.push({ t: "img", img, alt: p.altText || "" });
+    }
+    return blocks;
+  }
+
+  function fxAuthor(tweet, fallback) {
+    const a = (tweet && tweet.author) || {};
+    return { name: a.name || (fallback && fallback.name) || "", handle: a.screen_name || (fallback && fallback.handle) || "" };
+  }
+
+  function fxDate(tweet) {
+    const iso = tweet && (tweet.created_at || "");
+    return iso ? formatDate(new Date(iso).toISOString(), "") || "" : "";
+  }
+
+  // 把 FxTwitter tweet 转成与 extractPost 相同结构的 post。
+  function postFromFxTweet(tweet, base) {
+    if (!tweet) return null;
+    const author = fxAuthor(tweet, base && base.author);
+    const id = String(tweet.id || (base && base.id) || "");
+    const post = {
+      kind: "tweet",
+      id,
+      author,
+      time: { iso: tweet.created_at || "", text: "" },
+      date: fxDate(tweet) || (base && base.date) || "",
+      url: id ? "https://x.com/" + (author.handle || "i") + "/status/" + id : (base && base.url) || "",
+      title: "",
+      blocks: [],
+      truncated: false,
+      partialArticle: false,
+      source: "fxtwitter",
+    };
+    if (fxArticleHasContent(tweet.article)) {
+      post.kind = "article";
+      post.title = tweet.article.title || "";
+      const coverUrl = tweet.article.cover_media && tweet.article.cover_media.media_info && tweet.article.cover_media.media_info.original_img_url;
+      const cover = coverUrl ? fxImage(coverUrl) : null;
+      if (cover) post.blocks.push({ t: "img", img: cover, alt: "cover", cover: true });
+      post.blocks.push(...fxArticleBlocks(tweet.article).blocks);
+    } else {
+      post.blocks.push(...fxTweetBlocks(tweet));
+    }
+    if (tweet.quote) {
+      const q = tweet.quote;
+      const qa = fxAuthor(q, null);
+      const qid = String(q.id || "");
+      const qurl = qid ? "https://x.com/" + (qa.handle || "i") + "/status/" + qid : q.url || "";
+      const qb = [];
+      let articleTitle = "";
+      if (fxArticleHasContent(q.article)) {
+        articleTitle = q.article.title || "";
+        const coverUrl = q.article.cover_media && q.article.cover_media.media_info && q.article.cover_media.media_info.original_img_url;
+        const cover = coverUrl ? fxImage(coverUrl) : null;
+        if (cover) qb.push({ t: "img", img: cover, alt: "cover", cover: true });
+        if (articleTitle) qb.push({ t: "p", c: [{ t: "strong", c: [{ t: "text", v: articleTitle }] }] });
+        qb.push(...fxArticleBlocks(q.article).blocks);
+      } else {
+        qb.push(...fxTweetBlocks(q));
+      }
+      if (qurl) qb.push({ t: "p", c: [{ t: "link", href: qurl, c: [{ t: "text", v: qurl }] }], quotedLink: true });
+      post.blocks.push({ t: "quoteTweet", author: qa, url: qurl, blocks: qb, articleTitle, id: qid, screenName: qa.handle, partialArticle: !!(q.article && !fxArticleHasContent(q.article)), truncated: false });
+    }
+    post.images = collectImages(post.blocks);
+    return post;
+  }
+
+  function quotedBlockOf(post) {
+    return ((post && post.blocks) || []).find((b) => b.t === "quoteTweet") || null;
+  }
+
+  // 判断 DOM 提取结果是否可能不完整，需要向公开接口补全。
+  function needsRemoteFull(post) {
+    if (!post) return true;
+    if (post.truncated || post.partialArticle) return true;
+    const q = quotedBlockOf(post);
+    if (q && (q.partialArticle || q.truncated)) return true;
+    return false;
+  }
+
+  // 用接口数据补全 post：主体不完整时整体替换；只有引用不完整时只替换引用部分。
+  function mergeFxPost(post, tweet) {
+    const remote = postFromFxTweet(tweet, post);
+    if (!remote) return post;
+    if (!post) return remote;
+    const mainIncomplete = post.truncated || post.partialArticle || !post.blocks.length;
+    if (mainIncomplete) {
+      remote.author = { name: post.author.name || remote.author.name, handle: post.author.handle || remote.author.handle };
+      if (post.date && !remote.date) remote.date = post.date;
+      if (post.url) remote.url = post.url;
+      // 接口没有给出引用文章全文时，保留 DOM 的引用并标记。
+      const rq = quotedBlockOf(remote);
+      const pq = quotedBlockOf(post);
+      if (pq && !rq && !tweet.quote) remote.blocks.push(pq);
+      remote.images = collectImages(remote.blocks);
+      return remote;
+    }
+    const pq = quotedBlockOf(post);
+    const rq = quotedBlockOf(remote);
+    if (pq && rq && (pq.partialArticle || pq.truncated)) {
+      if (rq.partialArticle && pq.partialArticle) return post;
+      pq.blocks = rq.blocks;
+      pq.articleTitle = rq.articleTitle || pq.articleTitle;
+      pq.author = { name: pq.author.name || rq.author.name, handle: pq.author.handle || rq.author.handle };
+      pq.partialArticle = !!rq.partialArticle;
+      pq.truncated = false;
+      post.images = collectImages(post.blocks);
+    }
+    return post;
+  }
+
   const api = {
     extractPost,
+    postFromFxTweet,
+    needsRemoteFull,
+    mergeFxPost,
+    fxArticleBlocks,
     renderMarkdown,
     renderHtml,
     normalizeImage,
