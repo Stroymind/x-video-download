@@ -362,13 +362,27 @@ function photoFail(error) {
   return { ok: false, error, message: MESSAGES[error] || MESSAGES.network };
 }
 
-function photoDownloadName(message, norm, index) {
+function sanitizePathPart(s) {
+  return String(s || "").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim() || "x";
+}
+
+function photoDownloadName(message, norm, index, opts = {}) {
   const given = typeof message.filename === "string" ? message.filename : "";
-  if (/^[A-Za-z0-9_.-]{1,120}\.(jpg|png|webp|gif)$/.test(given)) return given;
-  const author = String(message.screenName || "x").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 30) || "x";
+  const author = sanitizePathPart(String(message.screenName || "x").replace(/[^A-Za-z0-9_]/g, "_")).slice(0, 30) || "x";
   const id = /^\d{1,22}$/.test(String(message.tweetId || "")) ? String(message.tweetId) : "post";
-  const n = Number.isInteger(index) && index >= 0 && index < 20 ? index : 0;
-  return `${author}_${id}_photo${n + 1}.${norm.ext}`;
+  const n = Number.isInteger(index) && index >= 0 && index < 40 ? index : 0;
+  const pad = String(n + 1).padStart(2, "0");
+  let leaf;
+  if (/^[A-Za-z0-9_.-]{1,120}\.(jpg|png|webp|gif)$/.test(given)) leaf = given;
+  else leaf = author + "_" + id + "_photo" + (n + 1) + "." + norm.ext;
+  // v1.4.3：多张图自动建子文件夹；单张仍直接落到下载目录。
+  if (opts.folder) {
+    const folderRoot = opts.uiLang === "en" ? "X-Photos" : "X图片";
+    const folder = folderRoot + "/" + author + "_" + id;
+    leaf = pad + "." + norm.ext;
+    return folder + "/" + leaf;
+  }
+  return leaf;
 }
 
 function bytesToBase64(bytes) {
@@ -410,22 +424,46 @@ async function handleFetchPhoto(message) {
 async function handleDownloadPhoto(message) {
   const list = Array.isArray(message.photos) ? message.photos : [{ url: message.url, filename: message.filename, index: message.index }];
   if (!list.length || list.length > 40) return photoFail("photo-url");
+  const useFolder = list.length >= 2 && message.folder !== false;
+  const uiLang = message.uiLang === "en" ? "en" : "zh";
   const items = [];
   for (const item of list) {
     const norm = normalizePhotoUrl(typeof item?.url === "string" ? item.url : "");
     if (!norm) return photoFail("photo-url");
-    items.push({ norm, filename: photoDownloadName({ ...message, filename: item.filename }, norm, item.index) });
+    items.push({
+      norm,
+      filename: photoDownloadName({ ...message, filename: item.filename }, norm, item.index, { folder: useFolder, uiLang }),
+    });
   }
+  // v1.4.3：多图下载并发（最多 6 路），不再串行等待。
+  const CONCURRENCY = 6;
+  const outcomes = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      const item = items[i];
+      const started = await safeDownload(item.norm.url, item.filename);
+      outcomes[i] = { started, filename: item.filename };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, () => worker()));
   const filenames = [];
-  for (const item of items) {
-    const started = await safeDownload(item.norm.url, item.filename);
-    if (!started.ok) return filenames.length ? { ok: true, partial: true, filenames, message: `已开始下载 ${filenames.length} 张原图，其余失败` } : started;
-    filenames.push(item.filename);
+  let anyFail = false;
+  for (const o of outcomes) {
+    if (!o || !o.started || !o.started.ok) {
+      anyFail = true;
+      continue;
+    }
+    filenames.push(o.filename);
   }
+  if (!filenames.length) return anyFail ? photoFail("network") : photoFail("photo-url");
   return {
     ok: true,
     filenames,
-    message: filenames.length > 1 ? `已开始下载 ${filenames.length} 张原图` : "已开始下载原图",
+    folder: useFolder,
+    partial: anyFail,
+    message: filenames.length > 1 ? "已开始下载 " + filenames.length + " 张原图" + (anyFail ? "，其余失败" : "") : "已开始下载原图",
   };
 }
 

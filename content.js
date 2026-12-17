@@ -335,7 +335,7 @@
       downloadingN: "正在下载 {n} 张图片…",
       downloadingOne: "正在下载图片…",
       downloadedOne: "已下载图片",
-      downloadStarted: "已开始下载原图",
+      downloadStarted: "已开始下载",
       noResponse: "扩展程序没有响应，请刷新页面后再试",
       downloadFail: "浏览器无法开始下载",
       pickQuality: "选择清晰度",
@@ -361,6 +361,7 @@
       exportFail: "导出失败，请再试一次",
       copyOriginal: "复制原图",
       downloadOriginal: "下载原图",
+      exportedPost: "已导出推文",
     },
     en: {
       downloadVideo: "Download video",
@@ -374,13 +375,13 @@
       quoted: "Quoted post",
       pickCopy: "Choose an image to copy",
       pickDownload: "Choose an image to download",
-      copiedImage: "Image copied",
+      copiedImage: "Original image copied",
       copyImageFail: "Couldn't copy image, try \"Download image\" instead",
       downloadStartedN: "Downloaded {n} images",
       downloadingN: "Downloading {n} images...",
       downloadingOne: "Downloading image...",
       downloadedOne: "Downloaded image",
-      downloadStarted: "Downloading original image",
+      downloadStarted: "Download started",
       noResponse: "Extension not responding, please refresh the page and try again",
       downloadFail: "Browser couldn't start the download",
       pickQuality: "Choose quality",
@@ -392,7 +393,7 @@
       noId: "Couldn't find this post's ID",
       readingQualities: "Loading qualities…",
       preparingText: "Preparing full post…",
-      copiedPost: "Post copied",
+      copiedPost: "Full post copied",
       copiedPostTruncated: "Post copied (long post still collapsed, only the visible part)",
       copiedArticlePreview: "Article preview copied (full text unavailable)",
       postReadFail: "Couldn't read this post's content",
@@ -406,6 +407,7 @@
       exportFail: "Export failed, please try again",
       copyOriginal: "Copy original image",
       downloadOriginal: "Download original image",
+      exportedPost: "Post exported",
     },
   };
   function t(key, vars) {
@@ -422,8 +424,69 @@
     let pending = null; // { article, button, status, hasVideo, at }
     let otherPopup = null; // 最近一次点了「···」等其他菜单按钮
     let variantsCache = new Map();
+    const VARIANTS_CACHE_MAX = 100;
+    // v1.4.3：右键「复制原图」预取缓存（最多 5 条，30 秒）。
+    let photoPrefetch = new Map();
+    const PHOTO_PREFETCH_MAX = 5;
+    const PHOTO_PREFETCH_TTL = 30 * 1000;
 
     const now = () => Date.now();
+
+    function touchVariantsCache(key, entry) {
+      variantsCache.delete(key);
+      variantsCache.set(key, entry);
+      while (variantsCache.size > VARIANTS_CACHE_MAX) {
+        variantsCache.delete(variantsCache.keys().next().value);
+      }
+    }
+
+    function touchPhotoPrefetch(key, entry) {
+      photoPrefetch.delete(key);
+      photoPrefetch.set(key, entry);
+      while (photoPrefetch.size > PHOTO_PREFETCH_MAX) {
+        photoPrefetch.delete(photoPrefetch.keys().next().value);
+      }
+    }
+
+    function prefetchPhoto(url) {
+      if (!url) return null;
+      const hit = photoPrefetch.get(url);
+      if (hit && (hit.promise || (hit.dataUrl && now() - hit.at < PHOTO_PREFETCH_TTL))) {
+        touchPhotoPrefetch(url, hit);
+        return hit;
+      }
+      const entry = { at: now(), promise: null, dataUrl: null, result: null };
+      entry.promise = Promise.resolve()
+        .then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url }))
+        .then((res) => {
+          entry.result = res || null;
+          if (res && res.ok && res.dataUrl) entry.dataUrl = res.dataUrl;
+          entry.promise = null;
+          entry.at = now();
+          return entry.result;
+        })
+        .catch(() => {
+          entry.promise = null;
+          entry.result = null;
+          return null;
+        });
+      touchPhotoPrefetch(url, entry);
+      return entry;
+    }
+
+    async function fetchPhotoCached(url) {
+      const entry = prefetchPhoto(url);
+      if (entry && entry.dataUrl) return { ok: true, dataUrl: entry.dataUrl };
+      if (entry && entry.promise) {
+        const res = await entry.promise;
+        if (res && res.ok && res.dataUrl) return res;
+      }
+      try {
+        return await runtime.sendMessage({ type: "xvd-fetch-photo", url });
+      } catch {
+        return { ok: false };
+      }
+    }
 
     function recordTrigger(event) {
       const target = event.target;
@@ -466,7 +529,10 @@
     function prefetch(status) {
       const key = status.id;
       const hit = variantsCache.get(key);
-      if (hit && (hit.promise || now() - hit.at < 4 * 60 * 1000)) return hit;
+      if (hit && (hit.promise || now() - hit.at < 4 * 60 * 1000)) {
+        touchVariantsCache(key, hit);
+        return hit;
+      }
       const entry = { at: now(), promise: null, result: null };
       entry.promise = Promise.resolve()
         .then(() => runtime.sendMessage({ type: "xvd-variants", tweetId: status.id, screenName: status.screenName }))
@@ -482,7 +548,7 @@
           entry.result = { ok: false, message: t("noResponse") };
           return entry.result;
         });
-      variantsCache.set(key, entry);
+      touchVariantsCache(key, entry);
       return entry;
     }
 
@@ -720,16 +786,14 @@
           throw new Error("clipboard");
         }
         // 先在点击事件内调用 clipboard.write，并把 PNG 以 Promise 传入，避免等待网络后失去用户操作授权。
-        const pngPromise = Promise.resolve()
-          .then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: photo.url }))
-          .then((res) => {
-            if (!res || !res.ok || !res.dataUrl) throw new Error((res && res.message) || "fetch");
-            return dataUrlToPngBlob(res.dataUrl);
-          });
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
-        if (!root.isConnected) return;
-        photoStatus(root, t("copiedImage"), false);
-        closeLater(root, 800);
+        const pngPromise = fetchPhotoCached(photo.url).then((res) => {
+          if (!res || !res.ok || !res.dataUrl) throw new Error((res && res.message) || "fetch");
+          return dataUrlToPngBlob(res.dataUrl);
+        });
+        const writePromise = navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
+        closeMenu(); // 同帧先关菜单，不卡 1 帧
+        await writePromise;
+        showNativeToast(t("copiedImage"), false);
       } catch (error) {
         let message = t("copyImageFail");
         try {
@@ -738,7 +802,7 @@
         } catch {
           /* 保留默认提示 */
         }
-        if (root.isConnected) photoStatus(root, message, true);
+        showNativeToast(message, true);
       } finally {
         state.busy = false;
       }
@@ -749,25 +813,26 @@
       if (state.busy) return;
       state.busy = true;
       const status = state.trigger.status || {};
-      photoStatus(root, photos.length > 1 ? t("downloadingN", { n: photos.length }) : t("downloadingOne"), false);
+      // 立刻收起菜单，后台静默下载，完成用原生 toast 反馈。
+      closeMenu();
       let response;
       try {
         response = await runtime.sendMessage({
           type: "xvd-download-photo",
           tweetId: status.id,
           screenName: status.screenName,
+          uiLang: uiLang,
+          folder: photos.length >= 2,
           photos: photos.map((p) => ({ url: p.url, filename: p.filename, index: p.index })),
         });
       } catch {
         response = { ok: false, message: t("noResponse") };
       }
       state.busy = false;
-      if (!root.isConnected) return;
       if (response && response.ok) {
-        photoStatus(root, photos.length > 1 ? t("downloadStartedN", { n: photos.length }) : t("downloadedOne"), false);
-        closeLater(root, 800);
+        showNativeToast(t("downloadStarted"), false);
       } else {
-        photoStatus(root, (response && response.message) || t("downloadFail"), true);
+        showNativeToast((response && response.message) || t("downloadFail"), true);
       }
     }
 
@@ -926,16 +991,9 @@
 
           const left = doc.createElement("span");
           left.className = "xvd-option-quality";
-          left.textContent = option.label || option.quality || "MP4";
-
-          const right = doc.createElement("span");
-          right.className = "xvd-option-meta";
-          const meta = [];
-          if (option.resolution) meta.push(option.resolution);
-          if (option.bitrateText) meta.push(option.bitrateText);
-          right.textContent = meta.join(" · ");
-
-          row.append(left, right);
+          // v1.4.3：只显示清晰度标签（1080p / 720p…），去掉分辨率与码率小字。
+          left.textContent = option.quality || option.label || "MP4";
+          row.appendChild(left);
           if (index === 0 && video.options.length > 1) {
             const tag = doc.createElement("span");
             tag.className = "xvd-option-tag";
@@ -949,6 +1007,7 @@
             if (state.busy) return;
             state.busy = true;
             row.classList.add("xvd-option-busy");
+            closeMenu(); // Frame-0：点清晰度立刻关菜单
             let response;
             try {
               response = await runtime.sendMessage({
@@ -961,15 +1020,11 @@
               response = { ok: false, message: t("noResponse") };
             }
             state.busy = false;
-            row.classList.remove("xvd-option-busy");
-            if (!root.isConnected) return;
             if (response && response.ok) {
-              showMessage(panel, t("downloadStartedQ", { q: response.quality ? `（${response.quality}）` : "" }), false);
-              win.setTimeout(() => {
-                if (root.isConnected) closeMenu();
-              }, 900);
+              const q = response.quality ? ("（" + response.quality + "）") : "";
+              showNativeToast(t("downloadStartedQ", { q: q }), false);
             } else {
-              showMessage(panel, (response && response.message) || t("downloadFail"), true);
+              showNativeToast((response && response.message) || t("downloadFail"), true);
             }
           };
           row.addEventListener("click", choose, true);
@@ -1328,11 +1383,16 @@
             });
             htmlPromise.catch(() => {});
             textPromise.catch(() => {});
-            await clip.write([new ClipItem({ "text/html": htmlPromise, "text/plain": textPromise })]);
+            const writePromise = clip.write([new ClipItem({ "text/html": htmlPromise, "text/plain": textPromise })]);
+            closeMenu(); // Frame-0：已发起剪贴板写入后立刻关菜单
+            await writePromise;
             written = true;
           } catch {
             written = false;
+            closeMenu();
           }
+        } else {
+          closeMenu();
         }
         post = await postPromise;
         if (!post) throw new Error("post");
@@ -1349,14 +1409,14 @@
           if (!written) written = legacyCopy(markdown);
         }
         if (!written) throw new Error("clipboard");
-        if (!root.isConnected) return;
         let message = t("copiedPost");
         if (post.truncated) message = t("copiedPostTruncated");
         else if (post.partialArticle) message = t("copiedArticlePreview");
-        actionStatus(root, message, false);
-        closeLater(root, 1200);
+        showNativeToast(message, false);
       } catch (error) {
-        if (root.isConnected) actionStatus(root, error && error.message === "post" ? t("postReadFail") : t("clipboardFail"), true);
+        const msg = error && error.message === "post" ? t("postReadFail") : t("clipboardFail");
+        if (root.isConnected) actionStatus(root, msg, true);
+        showNativeToast(msg, true);
       } finally {
         state.busy = false;
       }
@@ -1405,6 +1465,7 @@
       try {
         if (!api) throw new Error("module");
         actionStatus(root, t("preparing"), false);
+        closeMenu(); // Frame-0：导出在后台进行
         const post = await resolveFullPost(state.trigger);
         if (!post) throw new Error("post");
         const base = baseName(post, state.trigger.status);
@@ -1412,10 +1473,8 @@
         if (!images.length) {
           const md = api.renderMarkdown(post, { frontmatter: true });
           saveBlob(new Blob([md], { type: "text/markdown;charset=utf-8" }), base + ".md");
-          if (root.isConnected) {
-            actionStatus(root, post.truncated || post.partialArticle ? t("exportedMdPartial") : t("exportedMd"), false);
-            closeLater(root, 1200);
-          }
+          const msg = post.truncated || post.partialArticle ? t("exportedMdPartial") : t("exportedPost");
+          showNativeToast(msg, false);
           return;
         }
         const zip = zipApi();
@@ -1423,23 +1482,33 @@
         const entries = [];
         const imageMap = new Map();
         const failed = [];
-        let n = 0;
-        for (const img of images) {
-          n += 1;
-          if (root.isConnected) actionStatus(root, t("downloadingImage", { n, total: images.length }), false);
-          let res = null;
-          try {
-            res = await runtime.sendMessage({ type: "xvd-fetch-photo", url: img.url });
-          } catch {
-            res = null;
+        // v1.4.3：导出图片并发拉取（最多 6 路），大幅缩短多图等待。
+        const CONCURRENCY = 6;
+        const results = new Array(images.length);
+        let next = 0;
+        async function worker() {
+          while (next < images.length) {
+            const i = next++;
+            const img = images[i];
+            let res = null;
+            try {
+              res = await runtime.sendMessage({ type: "xvd-fetch-photo", url: img.url });
+            } catch {
+              res = null;
+            }
+            results[i] = { img, res };
           }
-          if (!res || !res.ok || !res.dataUrl) {
-            failed.push(img);
+        }
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, images.length) }, () => worker()));
+        for (let i = 0; i < results.length; i++) {
+          const { img, res } = results[i] || {};
+          if (!img || !res || !res.ok || !res.dataUrl) {
+            if (img) failed.push(img);
             continue;
           }
           const { bytes, mime } = dataUrlToBytes(res.dataUrl);
           const ext = extFromMime(mime, img.ext);
-          const name = "images/" + String(n).padStart(2, "0") + "." + ext;
+          const name = "images/" + String(i + 1).padStart(2, "0") + "." + ext;
           entries.push({ name, data: bytes });
           imageMap.set(img.key, "./" + name);
         }
@@ -1447,15 +1516,15 @@
         entries.unshift({ name: base + ".md", data: md });
         const bytes = zip.createZip(entries);
         saveBlob(new Blob([bytes], { type: "application/zip" }), base + ".zip");
-        if (root.isConnected) {
-          const count = entries.length - 1;
-          let message = t("exportedImages", { n: count });
-          if (failed.length) message = t("exportedImagesFailed", { n: count, f: failed.length });
-          actionStatus(root, message, failed.length > 0 && count === 0);
-          closeLater(root, 1400);
-        }
+        const count = entries.length - 1;
+        let message = t("exportedImages", { n: count });
+        if (failed.length) message = t("exportedImagesFailed", { n: count, f: failed.length });
+        else message = t("exportedPost");
+        showNativeToast(message, failed.length > 0 && count === 0);
       } catch (error) {
-        if (root.isConnected) actionStatus(root, error && error.message === "post" ? t("postReadFail") : t("exportFail"), true);
+        const msg = error && error.message === "post" ? t("postReadFail") : t("exportFail");
+        if (root.isConnected) actionStatus(root, msg, true);
+        showNativeToast(msg, true);
       } finally {
         state.busy = false;
       }
@@ -1554,14 +1623,25 @@
       if (menu.querySelector(".xvd-ctx-root")) return true;
       const text = menu.textContent || "";
       if (PHOTO_CONTEXT_MENU_RE.test(text)) return true;
-      if (!lastPhotoContext || Date.now() - lastPhotoContext.at > 4000) return false;
+      // v1.4.3：收窄兜底——仅在刚右键图片 ~1.5s 内、且是紧凑 1–2 项、非分享/更多/导航/无关菜单时才注入。
+      if (!lastPhotoContext || Date.now() - lastPhotoContext.at > 1500) return false;
       if (menu.matches("[data-share-menu]") || menu.querySelector("[data-share-menu]")) return false;
       if (SHARE_MENU_RE.test(text) || MORE_MENU_RE.test(text)) return false;
-      return !!menu.querySelector("[role='menuitem']");
+      if (/(home|explore|notifications|messages|profile|settings|logout|首页|探索|通知|私信|设置|个人资料|個人資料|登出)/i.test(text)) return false;
+      const items = nativeItems(menu);
+      if (items.length < 1 || items.length > 2) return false;
+      // 按菜单项文本判断（整体 textContent 可能粘成 CopyPaste），Copy/Paste 等无关项不注入。
+      const labels = items.map((it) => (it.textContent || "").replace(/\s+/g, " ").trim());
+      const unrelated = /^(copy|paste|cut|undo|redo|delete|select all|粘贴|貼上|剪切|剪下|撤销|復原|全选|全選)$/i;
+      if (labels.some((t) => unrelated.test(t)) && !labels.some((t) => /(photo|image|照片|图片|圖片|相片|写真)/i.test(t))) return false;
+      return true;
     }
 
-    function showContextToast(message, isError) {
-      if (contextToast) contextToast.remove();
+    function showNativeToast(message, isError) {
+      if (contextToast) {
+        contextToast.remove();
+        contextToast = null;
+      }
       const toast = doc.createElement("div");
       toast.className = "xvd-toast notranslate" + (isError ? " xvd-toast-error" : "");
       toast.setAttribute("role", "status");
@@ -1569,10 +1649,21 @@
       toast.textContent = message;
       (doc.body || doc.documentElement).appendChild(toast);
       contextToast = toast;
+      // 强制回流后再加 show class，触发丝滑淡入。
+      void toast.offsetWidth;
+      toast.classList.add("xvd-toast-show");
+      const life = isError ? 2600 : 2200;
       win.setTimeout(() => {
-        if (contextToast === toast) contextToast = null;
-        toast.remove();
-      }, isError ? 2600 : 1400);
+        toast.classList.remove("xvd-toast-show");
+        win.setTimeout(() => {
+          if (contextToast === toast) contextToast = null;
+          toast.remove();
+        }, 220);
+      }, life);
+    }
+    // 兼容旧名
+    function showContextToast(message, isError) {
+      showNativeToast(message, isError);
     }
 
     function buildContextItem(menu, mode) {
@@ -1621,24 +1712,23 @@
       state.busy = true;
       try {
         if (!navigator.clipboard || typeof navigator.clipboard.write !== "function" || typeof ClipboardItem === "undefined") throw new Error("clipboard");
-        const pngPromise = Promise.resolve()
-          .then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: ctx.photo.url }))
-          .then((res) => {
-            if (!res || !res.ok || !res.dataUrl) throw new Error((res && res.message) || "fetch");
-            return dataUrlToPngBlob(res.dataUrl);
-          });
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
-        closeMenu();
-        showContextToast(t("copiedImage"), false);
+        const pngPromise = fetchPhotoCached(ctx.photo.url).then((res) => {
+          if (!res || !res.ok || !res.dataUrl) throw new Error((res && res.message) || "fetch");
+          return dataUrlToPngBlob(res.dataUrl);
+        });
+        const writePromise = navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
+        closeMenu(); // Frame-0：先关菜单
+        await writePromise;
+        showNativeToast(t("copiedImage"), false);
       } catch (error) {
         let message = t("copyImageFail");
         try {
-          const r = await Promise.resolve().then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: ctx.photo.url }));
+          const r = await fetchPhotoCached(ctx.photo.url);
           if (r && !r.ok && r.message) message = r.message;
         } catch {
           /* 保留默认提示 */
         }
-        showContextToast(message, true);
+        showNativeToast(message, true);
       } finally {
         state.busy = false;
       }
@@ -1648,12 +1738,15 @@
       const state = root.__xvdState;
       state.busy = true;
       const status = ctx.status || {};
+      closeMenu(); // Frame-0：先关菜单再下载
       let response;
       try {
         response = await runtime.sendMessage({
           type: "xvd-download-photo",
           tweetId: status.id,
           screenName: status.screenName,
+          uiLang: uiLang,
+          folder: false,
           photos: [{ url: ctx.photo.url, index: ctx.photo.index }],
         });
       } catch {
@@ -1661,15 +1754,14 @@
       }
       state.busy = false;
       if (response && response.ok) {
-        closeMenu();
-        showContextToast(t("downloadStarted"), false);
+        showNativeToast(t("downloadStarted"), false);
       } else {
-        showContextToast((response && response.message) || t("downloadFail"), true);
+        showNativeToast((response && response.message) || t("downloadFail"), true);
       }
     }
 
     function ensurePhotoContextItems(menu) {
-      if (lastPhotoContext && Date.now() - lastPhotoContext.at < 15000) {
+      if (lastPhotoContext && Date.now() - lastPhotoContext.at < 5000) {
         if (!menu.__xvdCtx || menu.__xvdCtx.at !== lastPhotoContext.at) menu.__xvdCtx = lastPhotoContext;
       }
       if (!menu.__xvdCtx) return;
@@ -1690,6 +1782,8 @@
         else container.appendChild(copyRoot);
       }
       if (!existingDl) copyRoot.after(buildContextItem(menu, "download"));
+      // v1.4.3：注入「复制原图」时立刻预取原图，点击近乎瞬间完成。
+      if (menu.__xvdCtx && menu.__xvdCtx.photo && menu.__xvdCtx.photo.url) prefetchPhoto(menu.__xvdCtx.photo.url);
     }
 
     function scanPhotoContextMenus() {
@@ -1791,30 +1885,68 @@
 
     function scheduleRetries() {
       if (!win) return;
-      for (const ms of SHARE_RETRY_MS) win.setTimeout(schedule, ms);
+      for (const ms of SHARE_RETRY_MS) win.setTimeout(() => schedule(), ms);
     }
 
     let timer = 0;
-    function schedule() {
-      if (!win) return;
-      win.clearTimeout(timer);
-      timer = win.setTimeout(() => {
-        try {
-          scan();
-        } catch (error) {
-          if (globalThis.__XVD_TEST) {
-            const list = globalThis.__XVD_ERRORS || (globalThis.__XVD_ERRORS = []);
-            list.push(String(error && error.stack ? error.stack : error));
-          }
-          console.error("X 视频下载：处理分享菜单时发生错误", error);
+    let microQueued = false;
+
+    function runScanSafe() {
+      try {
+        scan();
+      } catch (error) {
+        if (globalThis.__XVD_TEST) {
+          const list = globalThis.__XVD_ERRORS || (globalThis.__XVD_ERRORS = []);
+          list.push(String(error && error.stack ? error.stack : error));
         }
-      }, 30);
+        console.error("X 视频下载：处理分享菜单时发生错误", error);
+      }
+    }
+
+    function nodeLooksLikeMenu(node) {
+      if (!node || node.nodeType !== 1) return false;
+      try {
+        if (node.matches && node.matches("[role='menu'], [data-testid='Dropdown'], [data-share-menu], [data-base-ui-portal]")) return true;
+        if (node.querySelector && node.querySelector("[role='menu'], [data-testid='Dropdown'], [data-share-menu], [data-base-ui-portal]")) return true;
+      } catch {
+        /* ignore */
+      }
+      return false;
+    }
+
+    // v1.4.3：菜单节点出现时走 microtask 同帧扫描（0ms），其它 mutation 仍 30ms 防抖。
+    function schedule(mutations) {
+      if (!win) return;
+      let urgent = false;
+      if (mutations && mutations.length) {
+        for (const m of mutations) {
+          for (const n of m.addedNodes || []) {
+            if (nodeLooksLikeMenu(n)) {
+              urgent = true;
+              break;
+            }
+          }
+          if (urgent) break;
+        }
+      }
+      if (urgent) {
+        if (!microQueued) {
+          microQueued = true;
+          Promise.resolve().then(() => {
+            microQueued = false;
+            runScanSafe();
+          });
+        }
+        return;
+      }
+      win.clearTimeout(timer);
+      timer = win.setTimeout(runScanSafe, 30);
     }
 
     doc.addEventListener("contextmenu", recordPhotoContext, true);
     loadUiLang();
 
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver((mutations) => schedule(mutations));
     observer.observe(doc.documentElement || doc, {
       childList: true,
       subtree: true,

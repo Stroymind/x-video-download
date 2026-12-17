@@ -181,7 +181,7 @@
       const href = linkTarget(node, ctx.base);
       const c = inlineChildren(node, ctx);
       if (!c.length) return [];
-      if (!href || /^javascript:/i.test(href)) return c;
+      if (!href || /^(javascript|data|vbscript):/i.test(href)) return c;
       return [{ t: "link", href, c }];
     }
     const c = inlineChildren(node, ctx);
@@ -990,6 +990,32 @@
     return node;
   }
 
+  // 只允许 http(s) 链接；javascript:/data:/vbscript: 等一律当纯文本展开。
+  function safeHttpUrl(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    try {
+      const abs = absoluteUrl(raw, "https://x.com") || raw;
+      const u = new URL(abs);
+      if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+    } catch {
+      /* ignore */
+    }
+    return "";
+  }
+
+  // 切分点落在 UTF-16 代理对中间时，挪到完整 emoji 之后，避免拆成乱码。
+  function safeCutIndex(text, i) {
+    const len = text.length;
+    let n = Math.max(0, Math.min(len, Number(i) || 0));
+    if (n > 0 && n < len) {
+      const c = text.charCodeAt(n);
+      const p = text.charCodeAt(n - 1);
+      if (c >= 0xdc00 && c <= 0xdfff && p >= 0xd800 && p <= 0xdbff) n += 1;
+    }
+    return n;
+  }
+
   // 把 Draft.js block 的文字按 inlineStyleRanges / entityRanges 切成行内节点。
   function fxInline(block, entities) {
     const text = String(block.text || "");
@@ -998,8 +1024,8 @@
     const ranges = (block.entityRanges || []).filter((r) => r && r.length > 0);
     const points = new Set([0, len]);
     for (const r of [...styles, ...ranges]) {
-      points.add(Math.max(0, Math.min(len, r.offset)));
-      points.add(Math.max(0, Math.min(len, r.offset + r.length)));
+      points.add(safeCutIndex(text, r.offset));
+      points.add(safeCutIndex(text, (Number(r.offset) || 0) + (Number(r.length) || 0)));
     }
     const cuts = [...points].sort((a, b) => a - b);
     const out = [];
@@ -1008,16 +1034,29 @@
       const b = cuts[i + 1];
       if (b <= a) continue;
       const piece = text.slice(a, b);
-      const active = styles.filter((r) => r.offset <= a && r.offset + r.length >= b).map((r) => String(r.style || "").toUpperCase());
+      const active = styles.filter((r) => {
+        const ro = safeCutIndex(text, r.offset);
+        const re = safeCutIndex(text, (Number(r.offset) || 0) + (Number(r.length) || 0));
+        return ro <= a && re >= b;
+      }).map((r) => String(r.style || "").toUpperCase());
       let node;
-      if (active.includes("CODE")) node = { t: "code", v: piece };
+      // CODE 与 DOM 路径一致：{t:'code', c:[{t:'text',v}]}，避免 Markdown/HTML 丢字。
+      if (active.includes("CODE")) node = { t: "code", c: [{ t: "text", v: piece }] };
       else node = { t: "text", v: piece };
       for (const st of ["STRIKETHROUGH", "ITALIC", "BOLD"]) if (active.includes(st)) node = wrapStyle(node, st);
-      const ent = ranges.find((r) => r.offset <= a && r.offset + r.length >= b);
+      const ent = ranges.find((r) => {
+        const ro = safeCutIndex(text, r.offset);
+        const re = safeCutIndex(text, (Number(r.offset) || 0) + (Number(r.length) || 0));
+        return ro <= a && re >= b;
+      });
       if (ent) {
         const e = entities.get(String(ent.key));
         const url = e && e.data && (e.data.url || e.data.href);
-        if (e && String(e.type).toUpperCase() === "LINK" && url) node = { t: "link", href: absoluteUrl(url, "https://x.com") || url, c: [node] };
+        if (e && String(e.type).toUpperCase() === "LINK" && url) {
+          const safe = safeHttpUrl(url);
+          if (safe) node = { t: "link", href: safe, c: [node] };
+          // 危险协议：保持纯文本，不生成 javascript:/data: href
+        }
       }
       // 合并相邻同样式文本
       const last = out[out.length - 1];
@@ -1189,8 +1228,15 @@
   }
 
   function fxDate(tweet) {
-    const iso = tweet && (tweet.created_at || "");
-    return iso ? formatDate(new Date(iso).toISOString(), "") || "" : "";
+    const iso = tweet && tweet.created_at;
+    if (typeof iso !== "string" || !iso.trim()) return "";
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      return formatDate(d.toISOString(), "") || "";
+    } catch {
+      return "";
+    }
   }
 
   // 把 FxTwitter tweet 转成与 extractPost 相同结构的 post。

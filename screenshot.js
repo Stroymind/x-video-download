@@ -1,5 +1,5 @@
 // 框选截图：后台脚本截取当前可见标签页后注入这个脚本，显示类似微信的框选画面。
-// 可拖动选取范围，放开后可「复制」（Enter）、「下载」、「重选」或「取消」（Esc）。
+// 可拖动选取范围，放开后可「复制」（Enter）、「下载」或「×」取消（Esc）；直接重新拖动即可重选。
 
 (function xvdScreenshot() {
   if (globalThis.__XVD_SHOT_LOADED) return;
@@ -9,8 +9,8 @@
 
   // v1.4.2：界面语言（chrome.storage.sync 的 uiLang，默认 zh）。
   const SHOT_STRINGS = {
-    zh: { hint: "拖动鼠标框选范围 · Esc 取消", copy: "复制", download: "下载", reselect: "重选", cancel: "取消", copied: "已复制截图", copyFail: "无法复制截图，请改用「下载」", downloadStarted: "已开始下载截图", downloadFail: "下载失败" },
-    en: { hint: "Drag to select an area · Esc to cancel", copy: "Copy", download: "Download", reselect: "Reselect", cancel: "Cancel", copied: "Screenshot copied", copyFail: "Couldn't copy screenshot, try \"Download\" instead", downloadStarted: "Screenshot download started", downloadFail: "Download failed" },
+    zh: { hint: "拖动鼠标框选范围 · Esc 取消", copy: "复制", download: "下载", cancel: "取消", copied: "已复制截图", copyFail: "无法复制截图，请改用「下载」", downloadStarted: "已开始下载截图", downloadFail: "下载失败" },
+    en: { hint: "Drag to select an area · Esc to cancel", copy: "Copy", download: "Download", cancel: "Cancel", copied: "Screenshot copied", copyFail: "Couldn't copy screenshot, try \"Download\" instead", downloadStarted: "Screenshot download started", downloadFail: "Download failed" },
   };
   let shotLang = "zh";
   function st(key) {
@@ -234,8 +234,9 @@
 
     mkBtn(st("copy"), "primary", () => void copy());
     mkBtn(st("download"), "", () => void download());
-    mkBtn(st("reselect"), "", reset);
-    mkBtn(st("cancel"), "", close);
+    const cancelBtn = mkBtn("×", "", close);
+    cancelBtn.setAttribute("aria-label", st("cancel"));
+    cancelBtn.title = st("cancel");
 
     wrap.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
