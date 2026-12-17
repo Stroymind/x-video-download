@@ -1,5 +1,5 @@
-// 在 x.com / twitter.com 貼文的「分享」選單裡加入「下載影片」，並可選擇清晰度。
-// 分享選單是 X 動態產生的，所以會持續觀看頁面變化。不下載時不連網。
+// 在 x.com / twitter.com 推文的「分享」菜单里加入「下载视频」，并可选择清晰度。
+// 分享菜单是 X 动态生成的，所以会持续观看页面变化。不下载时不联网。
 
 (function xvdMain() {
   const STATUS_RE = /^\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/;
@@ -20,13 +20,13 @@
     "动图",
   ]);
   const POST_SELECTOR = "article[data-testid='tweet'], article, [data-testid='tweet']";
-  // 貼文容器：新版（article）、舊版（article[data-testid='tweet']），以及少數沒有 article 的版面。
+  // 推文容器：新版（article）、旧版（article[data-testid='tweet']），以及少数没有 article 的布局。
   const POST_FALLBACK_SELECTOR = "[data-testid='cellInnerDiv']";
   const SHARE_WINDOW_MS = 4000;
   const SHARE_RETRY_MS = [0, 60, 150, 300, 600, 1000, 1600, 2500, 3500];
   const SVG_NS = "http://www.w3.org/2000/svg";
 
-  // 分享按鈕的 aria-label（多種語言）。只比對開頭，避免誤判其他按鈕。
+  // 分享按钮的 aria-label（多种语言）。只匹配开头，避免误判其他按钮。
   const SHARE_LABEL_RE =
     /^(share|分享|共有|공유|compartir|partager|teilen|condividi|compartilhar|delen|paylaş|udostępnij|поделиться|поділитися|bagikan|chia sẻ|แชร์|مشاركة|साझा|शेयर|شیئر|اشتراک|dela|jaga|kongsi|මෙය|শেয়ার|பகிர்|sdílet|zdieľať|megosztás|διαμοιρασ|distribui|partajeaz|сподели|podeli|podijeli|kopīgot|bendrinti|jaga|jagamine|jaa|dele|dela)/i;
   const NON_SHARE_TESTID = new Set([
@@ -43,7 +43,7 @@
   const NON_SHARE_LABEL_RE =
     /^(reply|repost|retweet|like|unlike|bookmark|remove bookmark|more|views?|analytics|回覆|回复|回應|轉發|转发|轉推|转推|喜歡|喜欢|讚|赞|加入書籤|加入书签|移除書籤|書籤|书签|更多|查看|回信|リポスト|いいね|ブックマーク|もっと見る|답글|재게시|마음에|북마크|더 보기)/i;
 
-  // 分享選單常見項目文字；「···」更多選單常見項目文字。用來確認打開的是分享選單。
+  // 分享菜单常见项目文字；「···」更多菜单常见项目文字。用来确认打开的是分享菜单。
   const SHARE_MENU_RE =
     /(copy link|share post|share via|send via|direct message|post this|post video|add to folder|add to bookmarks|複製.*連結|复制.*链接|通过.*发送|通过聊天|通过私信|分享帖子|分享貼文|添加到文件夹|加入資料夾|新增至資料夾|发布视频|發佈影片|發布影片|透過.*分享|通过.*分享|私訊|私信|連結をコピー|リンクをコピー|共有|ダイレクトメッセージ|링크.*복사|공유|mensaje directo|copiar enlace|copier le lien|link kopieren)/i;
   const MORE_MENU_RE =
@@ -84,7 +84,7 @@
         return chrome.runtime;
       }
     } catch {
-      /* 一般網頁沒有 chrome.runtime。 */
+      /* 一般网页没有 chrome.runtime。 */
     }
     return globalThis.__XVD_TEST || null;
   }
@@ -93,10 +93,10 @@
     if ((anchor.id || "").endsWith("-time")) return true;
     if (anchor.querySelector("time")) return true;
     const href = anchor.getAttribute("href") || "";
-    // 時間連結只會指向 /user/status/ID 本身，不會是 /photo/、/video/、/analytics。
+    // 时间链接只会指向 /user/status/ID 本身，不会是 /photo/、/video/、/analytics。
     const exact = /^\/(?:[A-Za-z0-9_]{1,15}|i(?:\/web)?)\/status(?:es)?\/\d+\/?(?:[?#].*)?$/.test(href.replace(/^https?:\/\/[^/]+/, ""));
     const text0 = (anchor.textContent || "").trim();
-    // 時間軸上的相對時間：3s、5m、12h、2d、3w，或「3 小時」「5分钟」。
+    // 时间轴上的相对时间：3s、5m、12h、2d、3w，或「3 小时」「5分钟」。
     if (exact && /^\d+\s*(s|m|h|d|w|秒|分鐘|分钟|分|小時|小时|時|时|天|週|周)$/i.test(text0)) return true;
     if (exact && /^(now|剛剛|刚刚|たった今)$/i.test(text0)) return true;
     const text = (anchor.textContent || "").trim();
@@ -104,7 +104,7 @@
     return /\d/.test(text) && /[:·年日]|AM|PM|月|小時|分钟|分鐘|now|Nov|Dec|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct/i.test(text);
   }
 
-  // 找出這則貼文自己的編號。時間連結最可靠；引用貼文的連結排在後面，不會被選到。
+  // 找出这条推文自己的编号。时间链接最可靠；引用推文的链接排在后面，不会被选到。
   function postContainerOf(node) {
     if (!node || !node.closest) return null;
     return node.closest(POST_SELECTOR) || node.closest(POST_FALLBACK_SELECTOR);
@@ -117,14 +117,14 @@
       if (anchor.getAttribute("aria-hidden") === "true") continue;
       const owner = anchor.closest(POST_SELECTOR);
       if (owner && owner !== article) continue;
-      // 引用貼文／嵌入貼文裡的連結不是這則貼文自己的編號。
+      // 引用推文／嵌入推文里的链接不是这条推文自己的编号。
       if (inQuoted(anchor, article)) continue;
       const status = parseStatusHref(anchor.getAttribute("href") || "");
       if (status) found.push({ anchor, status });
     }
     const timeLink = found.find((item) => isTimeLink(item.anchor));
-    // 單則貼文頁：網址上的編號就是主貼文；若這張卡片的時間連結指向別的編號（例如上層貼文），
-    // 只要卡片內有網址上的編號，就以網址為準……除非時間連結本身屬於這張卡片且網址編號不在卡片中。
+    // 单条推文页：网址上的编号就是主推文；若这张卡片的时间链接指向别的编号（例如上层推文），
+    // 只要卡片内有网址上的编号，就以网址为准……除非时间链接本身属于这张卡片且网址编号不在卡片中。
     const fromUrlEarly = statusFromLocation();
     if (timeLink) {
       if (fromUrlEarly && fromUrlEarly.id !== timeLink.status.id && found.some((f) => f.status.id === fromUrlEarly.id)) {
@@ -140,7 +140,7 @@
     const wrap = article.closest("[data-href*='/status/']");
     const fromWrap = wrap ? parseStatusHref(wrap.getAttribute("data-href") || "") : null;
     if (fromWrap) return fromWrap;
-    // 單則貼文頁：主要貼文沒有時間連結時，用網址。
+    // 单条推文页：主要推文没有时间链接时，用网址。
     if (fromUrl && article.querySelector("[data-testid='tweetText'], [role='group']")) {
       const main = article.ownerDocument.querySelector("article[data-testid='tweet']");
       if (main === article || !article.closest("[data-testid='quoteTweet']")) return fromUrl;
@@ -156,14 +156,14 @@
     }
     for (const node of article.querySelectorAll("[aria-label]")) {
       const label = (node.getAttribute("aria-label") || "").trim().toLowerCase();
-      if (VIDEO_LABELS.has(label) || /^(embedded video|video player|影片播放器)/.test(label)) return true;
+      if (VIDEO_LABELS.has(label) || /^(embedded video|video player|影片播放器|视频播放器)/.test(label)) return true;
     }
     for (const anchor of article.querySelectorAll("a[href*='/video/'], a[href*='/gif/'], a[href^='/i/status/']")) {
       if (/\/(video|gif)\/\d+/.test(anchor.getAttribute("href") || "")) return true;
     }
-    // 影片播放器外框（新版 role=group aria-label="Video"，舊版 data-testid）。
+    // 视频播放器外框（新版 role=group aria-label="Video"，旧版 data-testid）。
     if (article.querySelector("[data-testid='previewInterstitial'], [data-testid='playButton'], [aria-label='Video'] [aria-label='Play'], [aria-label='GIF']")) return true;
-    // 敏感內容遮罩：媒體被遮住時仍可能是影片，交給公開介面判斷，但先當作可能有影片。
+    // 敏感内容遮罩：媒体被遮住时仍可能是视频，交给公开界面判断，但先当作可能有视频。
     return false;
   }
 
@@ -174,12 +174,12 @@
     return !!(owner && owner !== article && article.contains(owner));
   }
 
-  // 只看這則貼文自己的影片（不含引用貼文）。
+  // 只看这条推文自己的视频（不含引用推文）。
   function ownHasVideo(article) {
     return articleHasVideo(article);
   }
 
-  // 從貼文 DOM 取出圖片（含引用貼文裡的圖片），統一成原圖網址，排除頭像、表情、卡片圖、影片封面。
+  // 从推文 DOM 取出图片（含引用推文里的图片），统一成原图网址，排除头像、表情、卡片图、视频封面。
   function normalizePhotoUrl(raw) {
     if (!raw || typeof raw !== "string") return null;
     let url;
@@ -208,7 +208,7 @@
       out.push({ ...n, quoted: !!quoted });
     };
     for (const img of article.querySelectorAll("img")) {
-      // X 文章的封面圖不是貼文圖片。
+      // X 文章的封面图不是推文图片。
       if (img.closest("[class*='article-card'], [data-testid='article-cover-image']")) continue;
       const src = img.getAttribute("src") || "";
       const quoted = inQuoted(img, article);
@@ -221,9 +221,9 @@
       const m = style.match(/https:\/\/pbs\.twimg\.com\/media\/[^"')\s]+/);
       if (m) add(m[0], inQuoted(node, article));
     }
-    // 連結 /status/<id>/photo/n 但圖片尚未載入時，無法得知網址，交給公開介面補。
+    // 链接 /status/<id>/photo/n 但图片尚未加载时，无法得知网址，交给公开界面补。
     void status;
-    // 自己的圖片排前面，引用貼文的圖片排後面。
+    // 自己的图片排前面，引用推文的图片排后面。
     return out.filter((p) => !p.quoted).concat(out.filter((p) => p.quoted));
   }
 
@@ -240,21 +240,21 @@
     if (button.querySelector("svg use[href*='share']")) return true;
     for (const path of button.querySelectorAll("svg path")) {
       const d = path.getAttribute("d") || "";
-      // X 的「分享」圖示：向上箭頭加托盤。
+      // X 的「分享」图标：向上箭头加托盘。
       if (/M12 2\.59l5\.7 5\.7/.test(d) || (/V16h-2V6\.41/.test(d) && /M21 15/.test(d))) return true;
-      // 舊版「上傳托盤」分享圖示（M4 12v...）。
+      // 旧版「上传托盘」分享图标（M4 12v...）。
       if (/^M4 12v/.test(d) && /M21 15/.test(d)) return true;
       if (/M12 1\.59/.test(d) && /M21 15/.test(d)) return true;
     }
     return false;
   }
 
-  // 判斷點到的元素是否為貼文操作列上的「分享」按鈕。
+  // 判断点到的元素是否为推文操作栏上的「分享」按钮。
   function shareButtonFrom(target) {
     if (!target || !target.closest) return null;
     let button = target.closest("button, [role='button'], [data-engagement-action='share']");
     if (!button) return null;
-    // data-engagement-action 可能在按鈕外層的包裝元素上。
+    // data-engagement-action 可能在按钮外层的包装元素上。
     const actionWrap = button.closest("[data-engagement-action]") || (target.closest && target.closest("[data-engagement-action]"));
     const action = actionWrap ? actionWrap.getAttribute("data-engagement-action") : "";
     if (actionWrap && actionWrap !== button && action === "share" && !button.matches("button, [role='button']")) {
@@ -262,7 +262,7 @@
     }
     const article = postContainerOf(button);
     if (!article) return null;
-    // 新版 X（2026 改版）的分享按鈕：data-engagement-action="share"，沒有 data-testid。
+    // 新版 X（2026 改版）的分享按钮：data-engagement-action="share"，没有 data-testid。
     if (action === "share" || button.getAttribute("data-engagement-action") === "share") return { button, article };
     if (action && action !== "share") return null;
     const earlyLabel = labelOf(button);
@@ -271,20 +271,20 @@
     if (NON_SHARE_TESTID.has(testid) || button.closest("[data-testid='caret']")) return null;
     const group = button.closest("[role='group']");
     if (!group || !article.contains(group)) {
-      // 沒有操作列容器時，只接受明確的分享標籤或分享圖示。
+      // 没有操作栏容器时，只接受明确的分享标签或分享图标。
       if ((earlyLabel && SHARE_LABEL_RE.test(earlyLabel) && !NON_SHARE_LABEL_RE.test(earlyLabel)) || looksLikeShareIcon(button)) {
         return { button, article };
       }
       return null;
     }
-    // 操作列通常有回覆按鈕；沒有時仍可用分享標籤／圖示判斷。
+    // 操作栏通常有回复按钮；没有时仍可用分享标签／图标判断。
     const hasReply = group.querySelector(
       "[data-testid='reply'], [data-engagement-action='reply'], [aria-label*='Reply'], [aria-label*='Replies'], [aria-label*='回覆'], [aria-label*='回复'], [aria-label*='返信']"
     );
     if (!hasReply && !(earlyLabel && SHARE_LABEL_RE.test(earlyLabel)) && !looksLikeShareIcon(button)) return null;
-    // 按鈕必須屬於這則貼文本身，而不是裡面的引用貼文。
+    // 按钮必须属于这条推文本身，而不是里面的引用推文。
     if (inQuoted(group, article)) return null;
-    // 按鈕必須屬於這則貼文本身，而不是裡面的引用貼文。
+    // 按钮必须属于这条推文本身，而不是里面的引用推文。
     const owner = group.closest(POST_SELECTOR);
     if (owner && owner !== article) return null;
 
@@ -294,7 +294,7 @@
     if (looksLikeShareIcon(button)) return { button, article };
     if (label) return null;
 
-    // 沒有文字標籤時：操作列最後一個按鈕通常是分享。
+    // 没有文字标签时：操作栏最后一个按钮通常是分享。
     const buttons = [...group.querySelectorAll("button, [role='button']")].filter(
       (item) => item.closest("[role='group']") === group
     );
@@ -317,7 +317,7 @@
   function boot(doc, runtime) {
     const win = doc.defaultView;
     let pending = null; // { article, button, status, hasVideo, at }
-    let otherPopup = null; // 最近一次點了「···」等其他選單按鈕
+    let otherPopup = null; // 最近一次点了「···」等其他菜单按钮
     let variantsCache = new Map();
 
     const now = () => Date.now();
@@ -339,7 +339,7 @@
         return;
       }
       if (target && target.closest && target.closest("[role='menu'], [data-share-menu], .xvd-root")) return;
-      // 點了其他會打開選單的按鈕（例如 ···），就不要把接下來的選單當成分享選單。
+      // 点了其他会打开菜单的按钮（例如 ···），就不要把接下来的菜单当成分享菜单。
       const other = target && target.closest ? target.closest("button, [role='button'], a[role='link']") : null;
       if (other && (other.getAttribute("aria-haspopup") || other.getAttribute("data-testid") === "caret")) {
         pending = null;
@@ -351,7 +351,7 @@
 
     doc.addEventListener("pointerdown", recordTrigger, true);
     doc.addEventListener("click", (event) => {
-      // 鍵盤觸發（Enter/Space）只會有 click。
+      // 键盘触发（Enter/Space）只会有 click。
       if (event.detail === 0) recordTrigger(event);
     }, true);
     doc.addEventListener("keydown", (event) => {
@@ -368,15 +368,15 @@
       entry.promise = Promise.resolve()
         .then(() => runtime.sendMessage({ type: "xvd-variants", tweetId: status.id, screenName: status.screenName }))
         .then((result) => {
-          entry.result = result || { ok: false, message: "擴充功能沒有回應，請重新整理頁面後再試" };
+          entry.result = result || { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
           entry.promise = null;
           entry.at = now();
-          // 失敗結果也保留一段時間，避免選單開著時每 0.7 秒重覆請求。
+          // 失败结果也保留一段时间，避免菜单开着时每 0.7 秒重复请求。
           return entry.result;
         })
         .catch(() => {
           entry.promise = null;
-          entry.result = { ok: false, message: "擴充功能沒有回應，請重新整理頁面後再試" };
+          entry.result = { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
           return entry.result;
         });
       variantsCache.set(key, entry);
@@ -387,7 +387,7 @@
       return menu.closest("[data-testid='Dropdown']") || menu;
     }
 
-    // 新版 X 的分享選單有 data-share-menu，並以 aria-labelledby 指向打開它的分享按鈕。
+    // 新版 X 的分享菜单有 data-share-menu，并以 aria-labelledby 指向打开它的分享按钮。
     function menuOwnerButton(menu) {
       const ids = [];
       for (const node of [menu, menu.parentElement, menu.closest("[data-share-menu]")]) {
@@ -417,7 +417,7 @@
       if (MORE_MENU_RE.test(text) && !SHARE_MENU_RE.test(text)) return false;
       if (menu.querySelector("[data-testid='caret'], [href*='/i/report'], [data-testid*='block'], [data-testid*='mute']")) return false;
       if (SHARE_MENU_RE.test(text)) return true;
-      // 語言不在清單內時，只要剛剛點的是分享按鈕，而且選單裡有項目，就視為分享選單。
+      // 语言不在列表内时，只要刚刚点的是分享按钮，而且菜单里有项目，就视为分享菜单。
       return !!(trigger && menu.querySelector("[role='menuitem']"));
     }
 
@@ -425,7 +425,7 @@
       return [...menu.querySelectorAll("[role='menuitem']")].filter((item) => !item.closest(".xvd-root"));
     }
 
-    // 複製 X 原生選單項目的樣式，讓「下載影片」看起來像內建功能。
+    // 复制 X 原生菜单项目的样式，让「下载视频」看起来像内置功能。
     function adoptNativeStyles(item, sample) {
       if (!sample || !win) return;
       const cs = win.getComputedStyle(sample);
@@ -448,7 +448,7 @@
           if (gap && parseFloat(gap) > 0 && iconWrap) iconWrap.style.marginInlineEnd = gap;
         }
       }
-      // 文字顏色以原生項目裡的文字為準。
+      // 文字颜色以原生项目里的文字为准。
       const textNode = [...sample.querySelectorAll("span, div")].find((node) => (node.textContent || "").trim());
       if (textNode) {
         const tcs = win.getComputedStyle(textNode);
@@ -501,7 +501,7 @@
       doc.dispatchEvent(new KeyboardEvent("keydown", init));
     }
 
-    // 複製圖片、圖片下載圖示（24x24，顯示為 18.75px）。
+    // 复制图片、图片下载图标（24x24，显示为 18.75px）。
     const COPY_ICON =
       "M19.5 3h-11C7.12 3 6 4.12 6 5.5V7H4.5C3.12 7 2 8.12 2 9.5v9C2 19.88 3.12 21 4.5 21h9c1.38 0 2.5-1.12 2.5-2.5V17h3.5c1.38 0 2.5-1.12 2.5-2.5v-9C22 4.12 20.88 3 19.5 3zM14 18.5c0 .28-.22.5-.5.5h-9c-.28 0-.5-.22-.5-.5v-9c0-.28.22-.5.5-.5H6v5.5C6 15.88 7.12 17 8.5 17H14v1.5zm6-4c0 .28-.22.5-.5.5h-11c-.28 0-.5-.22-.5-.5v-9c0-.28.22-.5.5-.5h11c.28 0 .5.22.5.5v9z";
     const IMAGE_ICON =
@@ -524,7 +524,7 @@
 
       const text = doc.createElement("div");
       text.className = "xvd-menu-text";
-      text.textContent = mode === "copy" ? "複製圖片" : "下載圖片";
+      text.textContent = mode === "copy" ? "复制图片" : "下载图片";
 
       const chevronWrap = doc.createElement("div");
       chevronWrap.className = "xvd-menu-chevron-wrap";
@@ -536,7 +536,7 @@
       const panel = doc.createElement("div");
       panel.className = "xvd-panel xvd-photo-panel";
       panel.setAttribute("role", "group");
-      panel.setAttribute("aria-label", mode === "copy" ? "選擇要複製的圖片" : "選擇要下載的圖片");
+      panel.setAttribute("aria-label", mode === "copy" ? "选择要复制的图片" : "选择要下载的图片");
       panel.hidden = true;
 
       const status = doc.createElement("div");
@@ -635,7 +635,7 @@
         if (!navigator.clipboard || typeof navigator.clipboard.write !== "function" || typeof ClipboardItem === "undefined") {
           throw new Error("clipboard");
         }
-        // 先在點擊事件內呼叫 clipboard.write，並把 PNG 以 Promise 傳入，避免等待網路後失去使用者操作授權。
+        // 先在点击事件内调用 clipboard.write，并把 PNG 以 Promise 传入，避免等待网络后失去用户操作授权。
         const pngPromise = Promise.resolve()
           .then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: photo.url }))
           .then((res) => {
@@ -644,15 +644,15 @@
           });
         await navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
         if (!root.isConnected) return;
-        photoStatus(root, "已複製原圖", false);
+        photoStatus(root, "已复制原图", false);
         closeLater(root, 800);
       } catch (error) {
-        let message = "無法複製圖片，請改用「下載圖片」";
+        let message = "无法复制图片，请改用「下载图片」";
         try {
           const r = await Promise.resolve().then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: photo.url }));
           if (r && !r.ok && r.message) message = r.message;
         } catch {
-          /* 保留預設訊息 */
+          /* 保留默认提示 */
         }
         if (root.isConnected) photoStatus(root, message, true);
       } finally {
@@ -674,15 +674,15 @@
           photos: photos.map((p) => ({ url: p.url, filename: p.filename, index: p.index })),
         });
       } catch {
-        response = { ok: false, message: "擴充功能沒有回應，請重新整理頁面後再試" };
+        response = { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
       }
       state.busy = false;
       if (!root.isConnected) return;
       if (response && response.ok) {
-        photoStatus(root, photos.length > 1 ? `已開始下載 ${photos.length} 張原圖` : "已開始下載原圖", false);
+        photoStatus(root, photos.length > 1 ? `已开始下载 ${photos.length} 张原图` : "已开始下载原图", false);
         closeLater(root, 800);
       } else {
-        photoStatus(root, (response && response.message) || "瀏覽器無法開始下載", true);
+        photoStatus(root, (response && response.message) || "浏览器无法开始下载", true);
       }
     }
 
@@ -731,14 +731,14 @@
         panel.appendChild(row);
       };
       if (state.mode === "download") {
-        addRow(`下載全部（${photos.length} 張）`, "原圖", null, () => void downloadPhotos(root, photos), true);
+        addRow(`下载全部（${photos.length} 张）`, "原图", null, () => void downloadPhotos(root, photos), true);
       }
       photos.forEach((photo, i) => {
-        const meta = [photo.quoted ? "引用貼文" : "", photo.width && photo.height ? `${photo.width}×${photo.height}` : ""]
+        const meta = [photo.quoted ? "引用推文" : "", photo.width && photo.height ? `${photo.width}×${photo.height}` : ""]
           .filter(Boolean)
           .join(" · ");
         const thumb = photo.key ? `https://pbs.twimg.com/media/${photo.key}?format=${photo.format || "jpg"}&name=thumb` : null;
-        addRow(`圖片 ${i + 1}`, meta, thumb, () => {
+        addRow(`图片 ${i + 1}`, meta, thumb, () => {
           if (state.mode === "copy") void copyPhoto(root, photo);
           else void downloadPhotos(root, [photo]);
         });
@@ -764,7 +764,7 @@
 
       const text = doc.createElement("div");
       text.className = "xvd-menu-text";
-      text.textContent = "下載影片";
+      text.textContent = "下载视频";
 
       const chevronWrap = doc.createElement("div");
       chevronWrap.className = "xvd-menu-chevron-wrap";
@@ -775,7 +775,7 @@
       const panel = doc.createElement("div");
       panel.className = "xvd-panel";
       panel.setAttribute("role", "group");
-      panel.setAttribute("aria-label", "選擇清晰度");
+      panel.setAttribute("aria-label", "选择清晰度");
       panel.hidden = true;
 
       root.append(item, panel);
@@ -815,12 +815,12 @@
       const panel = root.querySelector(".xvd-panel");
       const state = root.__xvdState;
       if (!result || result.ok !== true) {
-        showMessage(panel, (result && result.message) || "讀不到這則貼文的影片，請稍後再試", true);
+        showMessage(panel, (result && result.message) || "读不到这条推文的视频，请稍后再试", true);
         return;
       }
       const videos = Array.isArray(result.videos) ? result.videos.filter((video) => video.options && video.options.length) : [];
       if (!videos.length) {
-        showMessage(panel, "這則貼文沒有可下載的公開影片", true);
+        showMessage(panel, "这条推文没有可下载的公开视频", true);
         return;
       }
       const doc = panel.ownerDocument;
@@ -830,7 +830,7 @@
         if (showTitles) {
           const title = doc.createElement("div");
           title.className = "xvd-group-title";
-          title.textContent = video.title || "影片";
+          title.textContent = video.title || "视频";
           panel.appendChild(title);
         }
         video.options.forEach((option, index) => {
@@ -873,18 +873,18 @@
                 url: option.url,
               });
             } catch {
-              response = { ok: false, message: "擴充功能沒有回應，請重新整理頁面後再試" };
+              response = { ok: false, message: "扩展程序没有响应，请刷新页面后再试" };
             }
             state.busy = false;
             row.classList.remove("xvd-option-busy");
             if (!root.isConnected) return;
             if (response && response.ok) {
-              showMessage(panel, `已開始下載${response.quality ? `（${response.quality}）` : ""}`, false);
+              showMessage(panel, `已开始下载${response.quality ? `（${response.quality}）` : ""}`, false);
               win.setTimeout(() => {
                 if (root.isConnected) closeMenu();
               }, 900);
             } else {
-              showMessage(panel, (response && response.message) || "瀏覽器無法開始下載", true);
+              showMessage(panel, (response && response.message) || "浏览器无法开始下载", true);
             }
           };
           row.addEventListener("click", choose, true);
@@ -907,7 +907,7 @@
       if (!expanded) return;
       const status = state.trigger.status;
       if (!status || !status.id) {
-        showMessage(panel, "找不到這則貼文的編號", true);
+        showMessage(panel, "找不到这条推文的编号", true);
         return;
       }
       const entry = prefetch(status);
@@ -915,7 +915,7 @@
         renderVariants(root, entry.result);
         return;
       }
-      showMessage(panel, "正在讀取清晰度…", false);
+      showMessage(panel, "正在读取清晰度…", false);
       entry.promise?.then((result) => {
         if (root.isConnected && state.expanded) renderVariants(root, result);
       });
@@ -943,7 +943,7 @@
       return true;
     }
 
-    // 把「下載影片」放進原生項目所在的清單容器（新版 X 的選單項目外面包了一層捲動容器）。
+    // 把「下载视频」放进原生项目所在的列表容器（新版 X 的菜单项目外面包了一层滚动容器）。
     function insertionContainer(menu) {
       const items = nativeItems(menu);
       if (!items.length) return menu.querySelector("[role='menu']") || menu;
@@ -952,7 +952,7 @@
       while (node && node !== menu && node !== menuBox) {
         const parent = node.parentElement;
         if (!parent) break;
-        // 往上找到「直接包含多個項目」或就是選單本身的容器。
+        // 往上找到「直接包含多个项目」或就是菜单本身的容器。
         const siblings = [...parent.children].filter((c) => c.matches("[role='menuitem']") || c.querySelector("[role='menuitem']"));
         if (siblings.length >= 2 || parent === menu || parent.getAttribute("role") === "menu") return parent;
         node = parent;
@@ -983,7 +983,7 @@
       return { article: main || null, status: fromUrl };
     }
 
-    // 不依賴點擊紀錄，直接從選單本身推回是哪一則貼文。
+    // 不依赖点击记录，直接从菜单本身推回是哪一条推文。
     function resolveTrigger(menu) {
       const owner = menuOwnerButton(menu);
       const fromOwner = triggerFromButton(owner);
@@ -1012,7 +1012,7 @@
       return null;
     }
 
-    // 把同一則貼文的觸發資料合併保存，避免每次掃描都重新判斷。
+    // 把同一条推文的触发数据合并保存，避免每次扫描都重新判断。
     const triggerStates = new Map();
 
     function stateFor(trigger) {
@@ -1061,7 +1061,7 @@
       return out;
     }
 
-    // ---- v1.4.0：複製全文 / 匯出推文 ----
+    // ---- v1.4.0：复制全文 / 导出推文 ----
 
     const TEXT_ICON =
       "M14 2H6C4.9 2 4 2.9 4 4v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM8 12h8v2H8v-2zm0 4h8v2H8v-2zm0-8h3v2H8V8z";
@@ -1084,7 +1084,7 @@
       }
     }
 
-    // 時間軸上收合的長推文、或只有預覽卡的 X 文章：讀取該貼文頁（同源、公開頁面）取得完整內容。
+    // 时间轴上折叠的长推文、或只有预览卡的 X 文章：读取该推文页（同源、公开页面）获取完整内容。
     async function resolveFullPost(st) {
       const api = postApi();
       const article = st.article && st.article.isConnected !== false ? st.article : null;
@@ -1111,7 +1111,7 @@
           (post.truncated && !remote.truncated) ||
           plainLength(remote) > plainLength(post) + 20;
         if (remoteBetter) {
-          // 保留目前頁面上較完整的作者資訊。
+          // 保留当前页面上较完整的作者信息。
           if (post) {
             remote.author.name = remote.author.name || post.author.name;
             remote.author.handle = remote.author.handle || post.author.handle;
@@ -1121,7 +1121,7 @@
           return remote;
         }
       } catch {
-        /* 讀不到貼文頁時，使用目前頁面上的內容。 */
+        /* 读不到推文页时，使用当前页面上的内容。 */
       }
       return post;
     }
@@ -1155,7 +1155,7 @@
 
       const text = doc.createElement("div");
       text.className = "xvd-menu-text";
-      text.textContent = kind === "copytext" ? "複製全文" : "匯出推文";
+      text.textContent = kind === "copytext" ? "复制全文" : "导出推文";
       item.append(iconWrap, text);
       root.appendChild(item);
 
@@ -1205,7 +1205,7 @@
       try {
         if (!api) throw new Error("module");
         actionStatus(root, "正在整理全文…", false);
-        // 先在點擊事件內開始寫入剪貼簿，內容以 Promise 傳入，避免等待網路後失去使用者操作授權。
+        // 先在点击事件内开始写入剪贴板，内容以 Promise 传入，避免等待网络后失去用户操作授权。
         const postPromise = resolveFullPost(state.trigger);
         let post = null;
         let written = false;
@@ -1245,13 +1245,13 @@
         }
         if (!written) throw new Error("clipboard");
         if (!root.isConnected) return;
-        let message = "已複製全文";
-        if (post.truncated) message = "已複製全文（長推文仍為收合狀態，只含顯示的部分）";
-        else if (post.partialArticle) message = "已複製文章預覽（沒有完整內文）";
+        let message = "已复制全文";
+        if (post.truncated) message = "已复制全文（长推文仍为折叠状态，只含显示的部分）";
+        else if (post.partialArticle) message = "已复制文章预览（没有完整正文）";
         actionStatus(root, message, false);
         closeLater(root, 1200);
       } catch (error) {
-        if (root.isConnected) actionStatus(root, error && error.message === "post" ? "讀不到這則貼文的內容" : "無法寫入剪貼簿，請再試一次", true);
+        if (root.isConnected) actionStatus(root, error && error.message === "post" ? "读不到这条推文的内容" : "无法写入剪贴板，请再试一次", true);
       } finally {
         state.busy = false;
       }
@@ -1299,7 +1299,7 @@
       const api = postApi();
       try {
         if (!api) throw new Error("module");
-        actionStatus(root, "正在整理內容…", false);
+        actionStatus(root, "正在整理内容…", false);
         const post = await resolveFullPost(state.trigger);
         if (!post) throw new Error("post");
         const base = baseName(post, state.trigger.status);
@@ -1308,7 +1308,7 @@
           const md = api.renderMarkdown(post, { frontmatter: true });
           saveBlob(new Blob([md], { type: "text/markdown;charset=utf-8" }), base + ".md");
           if (root.isConnected) {
-            actionStatus(root, post.truncated || post.partialArticle ? "已匯出 Markdown（內容不完整）" : "已匯出 Markdown", false);
+            actionStatus(root, post.truncated || post.partialArticle ? "已导出 Markdown（内容不完整）" : "已导出 Markdown", false);
             closeLater(root, 1200);
           }
           return;
@@ -1321,7 +1321,7 @@
         let n = 0;
         for (const img of images) {
           n += 1;
-          if (root.isConnected) actionStatus(root, "正在下載原圖 " + n + "/" + images.length + "…", false);
+          if (root.isConnected) actionStatus(root, "正在下载原图 " + n + "/" + images.length + "…", false);
           let res = null;
           try {
             res = await runtime.sendMessage({ type: "xvd-fetch-photo", url: img.url });
@@ -1344,13 +1344,13 @@
         saveBlob(new Blob([bytes], { type: "application/zip" }), base + ".zip");
         if (root.isConnected) {
           const count = entries.length - 1;
-          let message = "已匯出（含 " + count + " 張圖）";
-          if (failed.length) message = "已匯出（含 " + count + " 張圖，" + failed.length + " 張讀取失敗，保留原網址）";
+          let message = "已导出（含 " + count + " 张图）";
+          if (failed.length) message = "已导出（含 " + count + " 张图，" + failed.length + " 张读取失败，保留原网址）";
           actionStatus(root, message, failed.length > 0 && count === 0);
           closeLater(root, 1400);
         }
       } catch (error) {
-        if (root.isConnected) actionStatus(root, error && error.message === "post" ? "讀不到這則貼文的內容" : "匯出失敗，請再試一次", true);
+        if (root.isConnected) actionStatus(root, error && error.message === "post" ? "读不到这条推文的内容" : "导出失败，请再试一次", true);
       } finally {
         state.busy = false;
       }
@@ -1359,7 +1359,7 @@
     function ensureItems(menu, st) {
       const container = insertionContainer(menu);
       const existing = (kind) => menu.querySelector(`.xvd-root[data-xvd-kind='${kind}']`);
-      // 順序：下載影片 → 複製圖片 → 下載圖片
+      // 顺序：下载视频 → 复制图片 → 下载图片
       if (st.showVideo && !existing("video")) {
         const root = buildItem(doc, menu, st);
         container.appendChild(root);
@@ -1382,7 +1382,7 @@
           refreshPhotoItem(root);
         }
       }
-      // 複製全文、匯出推文：每一則貼文都顯示，排在影片／圖片項目之後。
+      // 复制全文、导出推文：每一条推文都显示，排在视频／图片项目之后。
       for (const kind of ["copytext", "export"]) {
         if (!existing(kind)) {
           const root = buildActionItem(menu, st, kind);
@@ -1392,12 +1392,12 @@
         }
       }
       for (const root of menu.querySelectorAll(".xvd-action-root")) root.__xvdState.trigger = st;
-      // 若影片或圖片項目較晚才出現，仍維持：下載影片 → 複製圖片 → 下載圖片 → 複製全文 → 匯出推文。
+      // 若视频或图片项目较晚才出现，仍维持：下载视频 → 复制图片 → 下载图片 → 复制全文 → 导出推文。
       const order = ["video", "copy", "download", "copytext", "export"].map(existing).filter(Boolean);
       for (let i = 1; i < order.length; i++) {
         if (order[i - 1].compareDocumentPosition(order[i]) & 2) order[i - 1].after(order[i]);
       }
-      // 影片項目若較晚才確認，仍排在圖片項目前面。
+      // 视频项目若较晚才确认，仍排在图片项当前面。
       const video = existing("video");
       const firstPhoto = existing("copy") || existing("download");
       if (video && firstPhoto && (video.compareDocumentPosition(firstPhoto) & 2)) firstPhoto.before(video);
@@ -1413,7 +1413,7 @@
         const st = stateFor(trigger);
         const article = st.article && st.article.isConnected !== false ? st.article : null;
 
-        // 每次掃描都重新看 DOM：影片延遲載入時也能補上。
+        // 每次扫描都重新看 DOM：视频延迟加载时也能补上。
         const domVideo = article ? articleHasVideo(article) : !!st.hasVideo;
         const domPhotos = article ? photosFromArticle(article, st.status) : [];
         const photoLinks = article ? photoLinksInArticle(article) : false;
@@ -1423,7 +1423,7 @@
         const remoteVideo = !!(result && result.ok && Array.isArray(result.videos) && result.videos.some((v) => v.options && v.options.length));
         const remotePhotos = result && Array.isArray(result.photos) ? result.photos : [];
 
-        // 只要畫面上看到影片／GIF，就立刻顯示「下載影片」；否則等公開介面確認有影片。
+        // 只要画面上看到视频／GIF，就立刻显示「下载视频」；否则等公开界面确认有视频。
         st.showVideo = domVideo || remoteVideo || !!st.showVideo;
         st.photos = mergePhotos(domPhotos, remotePhotos, st.status);
 
@@ -1457,7 +1457,7 @@
             const list = globalThis.__XVD_ERRORS || (globalThis.__XVD_ERRORS = []);
             list.push(String(error && error.stack ? error.stack : error));
           }
-          console.error("X 影片下載：處理分享選單時發生錯誤", error);
+          console.error("X 视频下载：处理分享菜单时发生错误", error);
         }
       }, 30);
     }
@@ -1469,7 +1469,7 @@
       attributes: true,
       attributeFilter: ["aria-expanded", "data-open", "style", "hidden", "aria-hidden"],
     });
-    // 後備：萬一選單是用屬性切換顯示、或事件順序特殊，也定期檢查一次已打開的分享選單。
+    // 备用：万一菜单是用属性切换显示、或事件顺序特殊，也定期检查一次已打开的分享菜单。
     if (win) win.setInterval(schedule, 700);
     return { scan };
   }

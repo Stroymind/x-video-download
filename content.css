@@ -1,7 +1,7 @@
-/* 「下載影片」放在 X 的分享選單裡，外觀比照 X 原生選單項目。
-   顏色優先沿用旁邊原生項目的計算樣式（由 content.js 複製），
-   這裡只提供後備值，並用 currentColor 產生分隔線與滑過底色，
-   讓淺色、暗藍（Dim）、全黑（Lights Out）三種主題都能自然呈現。 */
+/* 「下载视频」放在 X 的分享菜单里，外观比照 X 原生菜单项目。
+   颜色优先沿用旁边原生项目的计算样式（由 content.js 复制），
+   这里只提供备用值，并用 currentColor 生成分隔线与滑过底色，
+   让浅色、暗蓝（Dim）、全黑（Lights Out）三种主题都能自然呈现。 */
 
 .xvd-root {
   --xvd-hover: rgba(15, 20, 25, 0.06);
@@ -186,7 +186,7 @@
   color: #ff6b75;
 }
 
-/* 中英對照譯文：放在原文下方，外觀接近 X 原生的「翻譯貼文」。 */
+/* 中英对照译文：放在原文下方，外观接近 X 原生的「翻译推文」。 */
 .xvdt-root {
   --xvdt-line: #cfd9de;
   --xvdt-muted: #536471;
@@ -261,7 +261,7 @@
 }
 
 
-/* 圖片項目：狀態列與縮圖 */
+/* 图片项目：状态栏与缩略图 */
 .xvd-photo-status[hidden] {
   display: none !important;
 }
@@ -288,7 +288,7 @@
   font-weight: 700;
 }
 
-/* v1.4.0：「複製全文」「匯出推文」的狀態提示 */
+/* v1.4.0：「复制全文」「导出推文」的状态提示 */
 .xvd-action-status[hidden] {
   display: none !important;
 }

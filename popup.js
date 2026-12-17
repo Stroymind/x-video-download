@@ -33,12 +33,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (msg) {
         msg.hidden = false;
-        msg.textContent = (res && res.message) || "無法截圖這個頁面";
+        msg.textContent = (res && res.message) || "无法截图这个页面";
       }
     } catch {
       if (msg) {
         msg.hidden = false;
-        msg.textContent = "無法開始截圖";
+        msg.textContent = "无法开始截图";
       }
     }
   });

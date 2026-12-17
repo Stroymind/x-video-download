@@ -1,5 +1,5 @@
-// 框選截圖：背景程式擷取目前可見分頁後注入這個腳本，顯示類似微信的框選畫面。
-// 可拖曳選取範圍，放開後可「複製」（Enter）、「下載」、「重選」或「取消」（Esc）。
+// 框选截图：后台脚本截取当前可见标签页后注入这个脚本，显示类似微信的框选画面。
+// 可拖动选取范围，放开后可「复制」（Enter）、「下载」、「重选」或「取消」（Esc）。
 
 (function xvdScreenshot() {
   if (globalThis.__XVD_SHOT_LOADED) return;
@@ -7,7 +7,7 @@
 
   const MIN_SIZE = 3;
 
-  // 依螢幕縮放比例，把 CSS 像素的選取範圍換算成截圖圖片上的像素範圍。
+  // 依屏幕缩放比例，把 CSS 像素的选取范围换算成截图图片上的像素范围。
   function cropRect(sel, naturalWidth, naturalHeight, viewWidth, viewHeight) {
     const sx = naturalWidth / viewWidth;
     const sy = naturalHeight / viewHeight;
@@ -86,7 +86,7 @@
     selBox.appendChild(size);
     const hint = doc.createElement("div");
     hint.className = "hint";
-    hint.textContent = "拖曳滑鼠框選範圍 · Esc 取消";
+    hint.textContent = "拖动鼠标框选范围 · Esc 取消";
     const bar = doc.createElement("div");
     bar.className = "bar";
     const toast = doc.createElement("div");
@@ -182,10 +182,10 @@
         });
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
         bar.style.display = "none";
-        showToast("已複製截圖");
+        showToast("已复制截图");
         setTimeout(close, 700);
       } catch {
-        showToast("無法複製截圖，請改用「下載」");
+        showToast("无法复制截图，请改用「下载」");
         setTimeout(() => (toast.style.display = "none"), 1500);
       }
     }
@@ -203,17 +203,17 @@
         const res = await chrome.runtime.sendMessage({ type: "xvd-download-screenshot", dataUrl: dataUrlOut });
         if (!res || !res.ok) throw new Error("download");
         bar.style.display = "none";
-        showToast("已開始下載截圖");
+        showToast("已开始下载截图");
         setTimeout(close, 700);
       } catch {
-        showToast("下載失敗");
+        showToast("下载失败");
         setTimeout(() => (toast.style.display = "none"), 1500);
       }
     }
 
-    mkBtn("複製", "primary", () => void copy());
-    mkBtn("下載", "", () => void download());
-    mkBtn("重選", "", reset);
+    mkBtn("复制", "primary", () => void copy());
+    mkBtn("下载", "", () => void download());
+    mkBtn("重选", "", reset);
     mkBtn("取消", "", close);
 
     wrap.addEventListener("mousedown", (e) => {

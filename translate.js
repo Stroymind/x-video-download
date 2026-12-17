@@ -1,5 +1,5 @@
-// 中英對照翻譯：在 X 的英文貼文下方顯示中文譯文，原文保持不動。
-// 只翻譯捲動到畫面附近的貼文，同時最多 3 個翻譯請求。
+// 中英对照翻译：在 X 的英文推文下方显示中文译文，原文保持不动。
+// 只翻译滚动到画面附近的推文，同时最多 3 个翻译请求。
 
 (function xvdTranslate() {
   const DEFAULTS = { autoTranslate: true, targetLang: "zh-CN" };
@@ -11,7 +11,7 @@
     try {
       if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage) return chrome.runtime;
     } catch {
-      /* 一般網頁沒有 chrome.runtime */
+      /* 一般网页没有 chrome.runtime */
     }
     return globalThis.__XVD_TEST || null;
   }
@@ -25,8 +25,8 @@
     return null;
   }
 
-  // 判斷是否值得翻譯：去掉網址、@帳號、#話題、表情、數字和標點後，
-  // 至少要有 4 個拉丁字母，而且中文字不能佔（中文 + 拉丁字母）的 20% 以上。
+  // 判断是否值得翻译：去掉网址、@账号、#话题、表情、数字和标点后，
+  // 至少要有 4 个拉丁字母，而且中文字不能占（中文 + 拉丁字母）的 20% 以上。
   function shouldTranslateText(text) {
     let s = String(text || "");
     s = s.replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:www\.)\S+/gi, " ").replace(/\bpic\.(?:x|twitter)\.com\/\S+/gi, " ");
@@ -42,7 +42,7 @@
     return true;
   }
 
-  // 取出貼文文字，保留換行。
+  // 取出推文文字，保留换行。
   function textOf(el) {
     let out = "";
     const walk = (node) => {
@@ -68,7 +68,7 @@
     if (!el.matches("div[dir='auto']")) return false;
     const cls = typeof el.className === "string" ? el.className : "";
     if (!/\bwhitespace-pre-wrap\b/.test(cls)) return false;
-    // 名稱、帳號等不是內文。
+    // 名称、账号等不是正文。
     if (el.closest("[data-testid='User-Name'], [data-testid='UserName']")) return false;
     return true;
   }
@@ -140,7 +140,7 @@
     }
 
     function placeRoot(textEl, root) {
-      // 放在原文正下方；若原文外層是只包住原文的容器，就放在該容器之後，避免破壞排版。
+      // 放在原文正下方；若原文外层是只包住原文的容器，就放在该容器之后，避免破坏排版。
       let anchor = textEl;
       const parent = textEl.parentElement;
       if (parent && parent.children.length === 1 && !parent.matches("article")) anchor = parent;
@@ -161,7 +161,7 @@
           root.classList.toggle("xvdt-dark", lum > 0.5);
         }
       } catch {
-        /* 使用 CSS 後備值 */
+        /* 使用 CSS 备用值 */
       }
     }
 
@@ -178,13 +178,13 @@
         body.textContent = "";
         body.hidden = true;
         toggle.hidden = false;
-        toggle.textContent = "翻譯（中英對照）";
+        toggle.textContent = "翻译（中英对照）";
         return;
       }
       if (st.status === "loading") {
         root.hidden = false;
         body.hidden = false;
-        body.textContent = "翻譯中…";
+        body.textContent = "翻译中…";
         toggle.hidden = true;
         return;
       }
@@ -192,9 +192,9 @@
         root.hidden = false;
         root.classList.add("xvdt-error");
         body.hidden = false;
-        body.textContent = st.error || "翻譯失敗";
+        body.textContent = st.error || "翻译失败";
         toggle.hidden = false;
-        toggle.textContent = "重試";
+        toggle.textContent = "重试";
         return;
       }
       if (st.status === "done") {
@@ -203,12 +203,12 @@
           body.hidden = true;
           body.textContent = "";
           toggle.hidden = false;
-          toggle.textContent = "顯示譯文";
+          toggle.textContent = "显示译文";
         } else {
           body.hidden = false;
           body.textContent = st.translated || "";
           toggle.hidden = false;
-          toggle.textContent = "收起譯文";
+          toggle.textContent = "收起译文";
         }
         return;
       }
@@ -231,7 +231,7 @@
       if (!st.textEl.isConnected) return;
       const text = textOf(st.textEl);
       if (st.source && st.source !== text) {
-        // 原文變了（例如 X 自己的翻譯按鈕），重新判斷。
+        // 原文变了（例如 X 自己的翻译按钮），重新判断。
         st.status = "idle";
         st.translated = null;
       }
@@ -292,7 +292,7 @@
         try {
           result = await runtime.sendMessage({ type: "xvd-translate", text, targetLang: lang });
         } catch {
-          result = { ok: false, message: "擴充功能已更新，請重新整理頁面" };
+          result = { ok: false, message: "扩展程序已更新，请刷新页面" };
         }
       }
       inflight--;
@@ -307,7 +307,7 @@
         render(st);
       } else {
         st.status = "error";
-        st.error = (result && result.message) || "翻譯失敗";
+        st.error = (result && result.message) || "翻译失败";
         render(st);
       }
       pump();
@@ -328,7 +328,7 @@
         if (!io) st.visible = true;
         maybeTranslate(st);
       }
-      // 清掉已被移除的節點。
+      // 清掉已被移除的节点。
       for (const el of known) {
         if (!el.isConnected) {
           const st = states.get(el);
@@ -351,7 +351,7 @@
           st.translated = null;
         }
         if (!settings.autoTranslate && st.status === "idle") {
-          /* maybeTranslate 會決定 */
+          /* maybeTranslate 会决定 */
         }
         if (settings.autoTranslate) st.requested = st.requested || false;
         maybeTranslate(st);

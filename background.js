@@ -1,5 +1,5 @@
-// 背景服務：只在使用者打開分享選單、按下「下載影片」或選擇清晰度時，向 X 的公開介面讀取影片網址，
-// 再用瀏覽器自己的下載功能存檔。不讀 cookie，也不把資料送到其他網站。
+// 后台服务：只在用户打开分享菜单、按下「下载视频」或选择清晰度时，向 X 的公开界面读取视频网址，
+// 再用浏览器自己的下载功能保存文件。不读 cookie，也不把数据送到其他网站。
 
 import { pickDownload, listVariants, findVariant, listPhotos, normalizePhotoUrl, describeVideoFailure } from "./lib/media.js";
 
@@ -8,25 +8,25 @@ const CACHE_MS = 5 * 60 * 1000;
 const cache = new Map();
 
 const MESSAGES = {
-  "bad-id": "這則貼文的編號不正確",
-  missing: "找不到這則公開貼文。它可能是非公開、已刪除，或編號不對",
-  http: "讀不到這則公開貼文。請稍後再試",
-  parse: "X 回傳的資料無法讀取",
-  "no-quote": "找不到引用貼文的影片",
-  "no-video": "這則貼文沒有可下載的公開影片",
-  "no-mp4": "這支影片沒有可直接儲存的 MP4",
-  "bad-index": "找不到這一支影片",
-  network: "連線失敗，請稍後再試",
-  download: "瀏覽器無法開始下載",
-  empty: "讀不到這則貼文的資料",
-  "bad-url": "這個清晰度不屬於這則貼文，請重新打開選單",
-  restricted: "此貼文為鎖推或受年齡限制，無法透過公開介面讀取影片",
-  "hls-only": "這支影片只提供 HLS 串流（沒有可直接儲存的 MP4），目前無法下載",
-  "external-or-article": "這則貼文的影片是外部嵌入或 X 文章內的影片，無法直接下載",
-  "photo-url": "這個圖片網址不是 X 的貼文圖片",
-  "photo-fetch": "讀取原圖失敗，請稍後再試",
-  "photo-large": "這張原圖太大，無法複製，請改用「下載圖片」",
-  screenshot: "無法截圖：這個頁面不允許擴充功能截圖（例如 chrome:// 或 Chrome 線上應用程式商店）",
+  "bad-id": "这条推文的编号不正确",
+  missing: "找不到这条公开推文。它可能是非公开、已删除，或编号不对",
+  http: "读不到这条公开推文。请稍后再试",
+  parse: "X 返回的数据无法读取",
+  "no-quote": "找不到引用推文的视频",
+  "no-video": "这条推文没有可下载的公开视频",
+  "no-mp4": "这支视频没有可直接保存的 MP4",
+  "bad-index": "找不到这个视频",
+  network: "连接失败，请稍后再试",
+  download: "浏览器无法开始下载",
+  empty: "读不到这条推文的数据",
+  "bad-url": "这个清晰度不属于这条推文，请重新打开菜单",
+  restricted: "此推文为锁推或受年龄限制，无法通过公开界面读取视频",
+  "hls-only": "这支视频只提供 HLS 流（没有可直接保存的 MP4），当前无法下载",
+  "external-or-article": "这条推文的视频是外部嵌入或 X 文章内的视频，无法直接下载",
+  "photo-url": "这个图片网址不是 X 的推文图片",
+  "photo-fetch": "读取原图失败，请稍后再试",
+  "photo-large": "这张原图太大，无法复制，请改用「下载图片」",
+  screenshot: "无法截图：这个页面不允许扩展程序截图（例如 chrome:// 或 Chrome 线上应用程序商店）",
 };
 
 function fail(error) {
@@ -147,10 +147,10 @@ async function handleDownload(message) {
       height: picked.height,
       bitrate: picked.bitrate,
       downloadId,
-      message: `已開始下載 ${picked.filename}`,
+      message: `已开始下载 ${picked.filename}`,
     };
   } catch (error) {
-    console.error("X 影片下載：無法開始下載", error);
+    console.error("X 视频下载：无法开始下载", error);
     return fail("download");
   }
 }
@@ -166,12 +166,12 @@ async function safeDownload(url, filename) {
     if (!downloadId && downloadId !== 0) return fail("download");
     return { ok: true, downloadId };
   } catch (error) {
-    console.error("X 影片下載：無法開始下載", error);
+    console.error("X 视频下载：无法开始下载", error);
     return fail("download");
   }
 }
 
-// 列出貼文所有影片的所有清晰度。引用貼文只有編號時，再讀一次引用貼文。
+// 列出推文所有视频的所有清晰度。引用推文只有编号时，再读一次引用推文。
 async function listForTweet(tweetId, message) {
   const data = await loadTweet(tweetId);
   const options = { fallbackScreenName: message.screenName, fallbackTweetId: tweetId };
@@ -185,7 +185,7 @@ async function listForTweet(tweetId, message) {
       videos: inner.videos.map((video) => ({
         ...video,
         quoted: true,
-        title: video.title.startsWith("引用貼文") ? video.title : `引用貼文 · ${video.title}`,
+        title: video.title.startsWith("引用推文") ? video.title : `引用推文 · ${video.title}`,
       })),
     };
   }
@@ -216,7 +216,7 @@ async function handleVariants(message) {
   return { ok: true, videos: listed.videos, photos };
 }
 
-// 下載使用者在清晰度清單裡選的那一個。網址必須是這則貼文列出的其中一個 MP4。
+// 下载用户在清晰度列表里选的那一个。网址必须是这条推文列出的其中一个 MP4。
 async function handleVariantDownload(message) {
   const tweetId = String(message.tweetId || "");
   const url = typeof message.url === "string" ? message.url : "";
@@ -242,20 +242,20 @@ async function handleVariantDownload(message) {
     height: option.height,
     bitrate: option.bitrate,
     quality: option.quality,
-    message: `已開始下載 ${option.filename}`,
+    message: `已开始下载 ${option.filename}`,
   };
 }
 
 
-// ---- 中英對照翻譯 ----
-// 先用 translate.googleapis.com；若被限制（例如回傳 429 驗證頁），改用 Chrome 內建翻譯使用的 clients5.google.com。
+// ---- 中英对照翻译 ----
+// 先用 translate.googleapis.com；若被限制（例如返回 429 验证页），改用 Chrome 内置翻译使用的 clients5.google.com。
 const TRANSLATE_CACHE_MAX = 500;
 const translateCache = new Map();
 const TRANSLATE_ERRORS = {
-  empty: "沒有可翻譯的文字",
-  network: "翻譯服務連線失敗，請稍後再試",
-  blocked: "翻譯服務暫時無法使用，請稍後再試",
-  parse: "翻譯結果無法讀取",
+  empty: "没有可翻译的文字",
+  network: "翻译服务连接失败，请稍后再试",
+  blocked: "翻译服务暂时无法使用，请稍后再试",
+  parse: "翻译结果无法读取",
 };
 
 function translateFail(error) {
@@ -322,7 +322,7 @@ async function translateText(text, targetLang) {
       result = parseGtx(r.data);
     }
   } catch {
-    /* 改用備用服務 */
+    /* 改用备用服务 */
   }
   if (!result) {
     try {
@@ -332,7 +332,7 @@ async function translateText(text, targetLang) {
         result = parseClients5(r.data);
       }
     } catch {
-      /* 下面回報錯誤 */
+      /* 下面报告错误 */
     }
   }
   if (!result) return translateFail(sawResponse ? "parse" : "blocked");
@@ -353,8 +353,8 @@ async function handleTranslate(message) {
   }
 }
 
-// ---- 圖片：複製原圖 / 下載原圖 ----
-// 只處理 https://pbs.twimg.com/media/... 的圖片，並一律改用原圖（name=orig）。
+// ---- 图片：复制原图 / 下载原图 ----
+// 只处理 https://pbs.twimg.com/media/... 的图片，并一律改用原图（name=orig）。
 
 const PHOTO_MAX_BYTES = 25 * 1024 * 1024;
 
@@ -419,24 +419,24 @@ async function handleDownloadPhoto(message) {
   const filenames = [];
   for (const item of items) {
     const started = await safeDownload(item.norm.url, item.filename);
-    if (!started.ok) return filenames.length ? { ok: true, partial: true, filenames, message: `已開始下載 ${filenames.length} 張原圖，其餘失敗` } : started;
+    if (!started.ok) return filenames.length ? { ok: true, partial: true, filenames, message: `已开始下载 ${filenames.length} 张原图，其余失败` } : started;
     filenames.push(item.filename);
   }
   return {
     ok: true,
     filenames,
-    message: filenames.length > 1 ? `已開始下載 ${filenames.length} 張原圖` : "已開始下載原圖",
+    message: filenames.length > 1 ? `已开始下载 ${filenames.length} 张原图` : "已开始下载原图",
   };
 }
 
-// ---- 框選截圖 ----
+// ---- 框选截图 ----
 
 function screenshotFail() {
   return { ok: false, error: "screenshot", message: MESSAGES.screenshot };
 }
 
 async function activeTabForScreenshot(sender) {
-  // 從彈出視窗或快捷鍵啟動時沒有分頁，改找目前作用中的分頁。
+  // 从弹出窗口或快捷键启动时没有标签页，改找当前处于活动状态的标签页。
   if (sender?.tab?.id != null && !String(sender.url || "").startsWith(`chrome-extension://${chrome.runtime.id}/`)) return sender.tab;
   const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   return tabs && tabs[0] ? tabs[0] : null;
@@ -452,7 +452,7 @@ async function startScreenshot(sender) {
     await chrome.tabs.sendMessage(tab.id, { type: "xvd-screenshot-show", dataUrl }).catch(() => null);
     return { ok: true };
   } catch (error) {
-    console.warn("框選截圖：無法開始", error);
+    console.warn("框选截图：无法开始", error);
     return screenshotFail();
   }
 }
@@ -468,7 +468,7 @@ async function handleDownloadScreenshot(message) {
   const filename = screenshotFilename();
   const started = await safeDownload(dataUrl, filename);
   if (!started.ok) return started;
-  return { ok: true, filename, message: `已儲存 ${filename}` };
+  return { ok: true, filename, message: `已保存 ${filename}` };
 }
 
 if (chrome.commands && chrome.commands.onCommand) {

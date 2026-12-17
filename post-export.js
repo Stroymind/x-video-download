@@ -1,6 +1,6 @@
-// 從 X 貼文 DOM（一般推文、長推文 Note Tweet、X Article 長文章）擷取內容，
-// 轉成 Markdown（純文字）與乾淨的語意 HTML（富文本），供「複製全文」與「匯出推文」使用。
-// 以傳統 script 載入，掛在 globalThis.XVDPost；Node 測試可用 require 讀取。
+// 从 X 推文 DOM（一般推文、长推文 Note Tweet、X Article 长文章）提取内容，
+// 转成 Markdown（纯文字）与干净的语义 HTML（富文本），供「复制全文」与「导出推文」使用。
+// 以传统 script 加载，挂在 globalThis.XVDPost；Node 测试可用 require 读取。
 
 (function (global) {
   "use strict";
@@ -92,9 +92,9 @@
     return String(url).replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
   }
 
-  // ---------- 圖片網址 ----------
+  // ---------- 图片网址 ----------
 
-  // 只接受 https://pbs.twimg.com/media/... 的圖片，統一成原圖（name=orig）。
+  // 只接受 https://pbs.twimg.com/media/... 的图片，统一成原图（name=orig）。
   function normalizeImage(raw) {
     if (!raw || typeof raw !== "string") return null;
     let url;
@@ -123,8 +123,8 @@
     return null;
   }
 
-  // ---------- 行內內容 ----------
-  // 行內節點：{t:'text',v} {t:'br'} {t:'strong'|'em'|'del'|'code', c:[...]} {t:'link', href, c:[...]} {t:'img', img}
+  // ---------- 行内内容 ----------
+  // 行内节点：{t:'text',v} {t:'br'} {t:'strong'|'em'|'del'|'code', c:[...]} {t:'link', href, c:[...]} {t:'img', img}
 
   function absoluteUrl(href, base) {
     if (!href) return "";
@@ -190,7 +190,7 @@
     if (tag === "i" || tag === "em") return wrapOnce("em", c);
     if (tag === "s" || tag === "del" || tag === "strike") return wrapOnce("del", c);
     if (tag === "code") return [{ t: "code", c }];
-    // span、font（Chrome 整頁翻譯）、u、mark 等：保留內容即可。
+    // span、font（Chrome 整页翻译）、u、mark 等：保留内容即可。
     return c;
   }
 
@@ -214,7 +214,7 @@
     return out.filter((n) => !(n.t === "text" && n.v === ""));
   }
 
-  // ---------- 區塊 ----------
+  // ---------- 区块 ----------
 
   const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr", "figure", "section", "article", "table", "header", "footer", "main", "aside"]);
 
@@ -229,7 +229,7 @@
 
   function headingLevel(tag, articleMode) {
     const n = Number(tag.slice(1));
-    // X Article 內文的 h2 對應 Markdown ##，h3 對應 ###；文章標題另外用 #。
+    // X Article 正文的 h2 对应 Markdown ##，h3 对应 ###；文章标题另外用 #。
     if (articleMode) return Math.min(6, Math.max(2, n));
     return Math.min(6, Math.max(1, n));
   }
@@ -309,7 +309,7 @@
         continue;
       }
       if (tag === "a" && $(child, "img") && !cleanText(child.textContent).trim()) {
-        // 包住圖片的連結（X 文章圖片可點擊放大）
+        // 包住图片的链接（X 文章图片可点击放大）
         const n = imageFromImg($(child, "img"));
         if (n) {
           flush();
@@ -387,7 +387,7 @@
   }
 
   function tweetInlineToBlocks(textEl, ctx) {
-    // 推文文字保留換行：以空行分段，單一換行保留。
+    // 推文文字保留换行：以空行分段，单一换行保留。
     const inlines = inlineChildren(textEl, ctx);
     const paras = [];
     let buf = [];
@@ -434,7 +434,7 @@
     return false;
   }
 
-  // ---------- 作者／時間 ----------
+  // ---------- 作者／时间 ----------
 
   function authorOf(article, status) {
     let name = "";
@@ -496,7 +496,7 @@
     return text || "";
   }
 
-  // ---------- 引用貼文 ----------
+  // ---------- 引用推文 ----------
 
   function quotedElement(article) {
     for (const q of $$(article, QUOTED_SELECTOR)) {
@@ -545,7 +545,7 @@
 
   function articleCardInfo(scope) {
     let card = $(scope, ARTICLE_CARD_SELECTOR) || scope;
-    // 卡片內層（例如圖片外框）的 class 也可能含 article-card；往上找到同時包含標題的那一層。
+    // 卡片内层（例如图片外框）的 class 也可能含 article-card；往上找到同时包含标题的那一层。
     while (card !== scope && card.parentElement && !$$(card, "[dir='auto']").some((el) => /headline/.test(el.getAttribute("class") || ""))) {
       card = card.parentElement;
     }
@@ -642,11 +642,11 @@
   }
 
   function isArticleCard(article) {
-    // 時間軸上的 X 文章預覽卡：有文章卡但沒有文章內文。
+    // 时间轴上的 X 文章预览卡：有文章卡但没有文章正文。
     return !articleBodyOf(article) && !!( $(article, ARTICLE_CARD_SELECTOR) || $(article, "img[alt='Article cover image']") ) && !inQuoted($(article, ARTICLE_CARD_SELECTOR) || $(article, "img[alt='Article cover image']"), article);
   }
 
-  // ---------- 主要擷取 ----------
+  // ---------- 主要提取 ----------
 
   function extractPost(article, status) {
     const doc = article.ownerDocument;
@@ -676,7 +676,7 @@
       const cover = articleCoverOf(article, body);
       if (cover) post.blocks.push({ t: "img", img: cover, alt: "cover", cover: true });
       post.blocks.push(...blocksFromContainer(body, ctx, true));
-      // 文章頁若文章本身引用了貼文
+      // 文章页若文章本身引用了推文
       const quoted = extractQuoted(article, ctx);
       if (quoted) post.blocks.push(quoted);
     } else if (isArticleCard(article)) {
@@ -748,7 +748,7 @@
     }
   }
 
-  // 從另一份文件（例如抓回來的貼文頁 HTML）找出同一則貼文。
+  // 从另一份文件（例如抓回来的推文页 HTML）找出同一条推文。
   function findPostInDocument(doc, id) {
     const arts = [...doc.querySelectorAll("article")].filter((a) => !closest(a.parentElement, "article"));
     if (id) {
@@ -764,7 +764,7 @@
     return arts[0] || null;
   }
 
-  // ---------- 輸出：Markdown ----------
+  // ---------- 输出：Markdown ----------
 
   function imageRef(img, opt) {
     if (opt && opt.imageMap && opt.imageMap.get(img.key)) return opt.imageMap.get(img.key);
@@ -818,7 +818,7 @@
         parts.push(inner.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "quoteTweet") {
         const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
-        const lines = ["**引用貼文" + (head ? "：" + escapeMdText(head) : "") + "**" + (b.url ? " · <" + b.url + ">" : ""), ""];
+        const lines = ["**引用推文" + (head ? "：" + escapeMdText(head) : "") + "**" + (b.url ? " · <" + b.url + ">" : ""), ""];
         lines.push(mdBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt));
         parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "list") {
@@ -848,8 +848,8 @@
     return '"' + String(s == null ? "" : s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
   }
 
-  const TRUNC_NOTE = "（注意：這則長推文在頁面上是收合的，以上只包含目前顯示的部分文字。）";
-  const PARTIAL_NOTE = "（注意：這裡只取得 X 文章的預覽，沒有完整內文。請打開文章頁再複製或匯出。）";
+  const TRUNC_NOTE = "（注意：这条长推文在页面上是折叠的，以上只包含当前显示的部分文字。）";
+  const PARTIAL_NOTE = "（注意：这里只获取 X 文章的预览，没有完整正文。请打开文章页再复制或导出。）";
 
   function renderMarkdown(post, opt = {}) {
     const out = [];
@@ -879,7 +879,7 @@
     return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
   }
 
-  // ---------- 輸出：HTML ----------
+  // ---------- 输出：HTML ----------
 
   function htmlInline(nodes, opt) {
     let s = "";
@@ -908,7 +908,7 @@
       else if (b.t === "quoteTweet") {
         const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).map(escapeHtml).join(" ");
         out.push(
-          "<blockquote><p><strong>引用貼文" + (head ? "：" + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
+          "<blockquote><p><strong>引用推文" + (head ? "：" + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
         );
       } else if (b.t === "list") {
         const tag = b.ordered ? "ol" : "ul";
