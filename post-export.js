@@ -217,11 +217,61 @@
   // ---------- 区块 ----------
 
   const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr", "figure", "section", "article", "table", "header", "footer", "main", "aside"]);
+  const STRUCTURAL_BLOCK_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr", "figure", "table"]);
+  const DRAFT_TEXT_BLOCK_RE = /\b(public-DraftStyleDefault-block|longform-unstyled)\b/;
+
+  function isInlineBox(node) {
+    if (!isEl(node) || tagOf(node) !== "div") return false;
+    const style = node.getAttribute("style") || "";
+    if (/\bdisplay\s*:\s*(inline|inline-block|inline-flex|contents)\b/i.test(style)) return true;
+    const win = node.ownerDocument && node.ownerDocument.defaultView;
+    if (win && typeof win.getComputedStyle === "function") {
+      try {
+        const disp = win.getComputedStyle(node).display;
+        if (disp && (/^inline/i.test(disp) || disp === "contents")) return true;
+      } catch {
+        /* ignore */
+      }
+    }
+    return false;
+  }
+
+  function hasStructuralBlock(node) {
+    for (const child of node.children || []) {
+      if (isUi(child)) continue;
+      const tag = tagOf(child);
+      if (STRUCTURAL_BLOCK_TAGS.has(tag)) return true;
+      if (tag === "img" && imageFromImg(child)) return true;
+      if (hasStructuralBlock(child)) return true;
+    }
+    return false;
+  }
+
+  function isAtomicTextBlock(node) {
+    if (!isEl(node)) return false;
+    const tag = tagOf(node);
+    if (tag === "p") return !hasStructuralBlock(node);
+    if (tag === "div") {
+      const cls = node.getAttribute("class") || "";
+      if (DRAFT_TEXT_BLOCK_RE.test(cls) && !hasStructuralBlock(node)) return true;
+      if (
+        node.getAttribute("data-block") === "true" &&
+        !/\blongform-(atomic|code|blockquote|header|ordered|unordered)/.test(cls) &&
+        !hasStructuralBlock(node) &&
+        !$(node, "[data-block='true'], p")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function hasBlockChild(node) {
     for (const child of node.children || []) {
       if (isUi(child)) continue;
-      if (BLOCK_TAGS.has(tagOf(child))) return true;
+      const tag = tagOf(child);
+      if (tag === "a") continue;
+      if (BLOCK_TAGS.has(tag) && !isInlineBox(child)) return true;
       if (hasBlockChild(child)) return true;
     }
     return false;
@@ -316,6 +366,16 @@
           blocks.push({ t: "img", img: n, alt: $(child, "img").getAttribute("alt") || "" });
           continue;
         }
+      }
+      if (isInlineBox(child) && !($(child, "img") && !cleanText(child.textContent).trim())) {
+        pending.push(...inlineNode(child, ctx));
+        continue;
+      }
+      if (isAtomicTextBlock(child)) {
+        flush();
+        const c = trimInlines(inlineChildren(child, ctx));
+        if (c.length) blocks.push({ t: "p", c });
+        continue;
       }
       if (BLOCK_TAGS.has(tag) || (hasBlockChild(child) && tag !== "a")) {
         flush();
@@ -790,11 +850,13 @@
       else if (n.t === "del") s += wrapMd("~~", mdInline(n.c, opt));
       else if (n.t === "code") s += "`" + inlineText(n.c).replace(/`/g, "'") + "`";
       else if (n.t === "link") {
-        const label = mdInline(n.c, opt).trim();
+        const raw = mdInline(n.c, opt);
+        const m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        const label = m[2];
         const plain = inlineText(n.c).trim();
         if (!label) continue;
-        if (plain === n.href || plain === n.href.replace(/^https?:\/\//, "")) s += "<" + n.href + ">";
-        else s += "[" + label + "](" + escapeMdUrl(n.href) + ")";
+        if (plain === n.href || plain === n.href.replace(/^https?:\/\//, "")) s += m[1] + "<" + n.href + ">" + m[3];
+        else s += m[1] + "[" + label + "](" + escapeMdUrl(n.href) + ")" + m[3];
       } else if (n.t === "img") s += "![" + (n.alt && !/^image$/i.test(n.alt) ? n.alt : "image") + "](" + escapeMdUrl(imageRef(n.img, opt)) + ")";
     }
     return s;

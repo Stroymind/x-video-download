@@ -1070,7 +1070,9 @@
       for (const dropdown of doc.querySelectorAll("[data-testid='Dropdown']")) {
         if (!dropdown.querySelector("[role='menu']")) menus.add(dropdown);
       }
-      return [...menus].filter((menu) => menu.isConnected !== false && isVisible(menu));
+      const visible = [...menus].filter((menu) => menu.isConnected !== false && isVisible(menu));
+      // 嵌套菜单去重：外层容器与内层 [role="menu"] 同时命中时，仅保留实际承载原生项的内层。
+      return visible.filter((menu) => !visible.some((other) => other !== menu && menu.contains(other) && nativeItems(other).length > 0));
     }
 
     function isVisible(el) {
@@ -1086,18 +1088,22 @@
     // 把「下载视频」放进原生项目所在的列表容器（新版 X 的菜单项目外面包了一层滚动容器）。
     function insertionContainer(menu) {
       const items = nativeItems(menu);
-      if (!items.length) return menu.querySelector("[role='menu']") || menu;
-      let node = items[items.length - 1].parentElement;
+      if (!items.length) return null;
       const menuBox = menuRoot(menu);
+      const hasNativeItem = (el) =>
+        !el.classList.contains("xvd-root") &&
+        (el.matches("[role='menuitem']") || [...el.querySelectorAll("[role='menuitem']")].some((m) => !m.closest(".xvd-root")));
+      const countItemChildren = (el) => [...el.children].filter(hasNativeItem).length;
+      let node = items[items.length - 1].parentElement;
+      // 优先使用原生项的直接父容器（如新版 X 滚动容器内的列表 div），避免爬出滚动容器导致注入到菜单外层。
+      if (node && countItemChildren(node) >= 2) return node;
       while (node && node !== menu && node !== menuBox) {
         const parent = node.parentElement;
         if (!parent) break;
-        // 往上找到「直接包含多个项目」或就是菜单本身的容器。
-        const siblings = [...parent.children].filter((c) => c.matches("[role='menuitem']") || c.querySelector("[role='menuitem']"));
-        if (siblings.length >= 2 || parent === menu || parent.getAttribute("role") === "menu") return parent;
+        if (countItemChildren(parent) >= 2 || parent === menu || parent.getAttribute("role") === "menu") return parent;
         node = parent;
       }
-      return node && (node === menu || node === menuBox) ? node : menu.querySelector("[role='menu']") || menu;
+      return node && (node === menu || node === menuBox) ? node : items[items.length - 1].parentElement || menu;
     }
 
     function triggerFromButton(button) {
@@ -1532,7 +1538,16 @@
 
     function ensureItems(menu, st) {
       const container = insertionContainer(menu);
-      const existing = (kind) => menu.querySelector(`.xvd-root[data-xvd-kind='${kind}']`);
+      if (!container) return;
+      // 在整个弹窗范围去重，防止 React 重绘、嵌套菜单或多实例注入导致菜单首尾各出现一组。
+      const scope = menu.closest("[data-share-menu], [data-base-ui-portal], [data-testid='Dropdown']") || menuRoot(menu) || menu;
+      const existing = (kind) => {
+        const all = [...scope.querySelectorAll(`.xvd-root[data-xvd-kind='${kind}']`)];
+        if (all.length > 1) {
+          for (let i = 1; i < all.length; i++) all[i].remove();
+        }
+        return all[0] || null;
+      };
       // 顺序：下载视频 → 复制图片 → 下载图片
       if (st.showVideo && !existing("video")) {
         const root = buildItem(doc, menu, st);
@@ -1546,9 +1561,11 @@
           if (anchor) anchor.after(root);
           else container.appendChild(root);
         }
-        for (const root of menu.querySelectorAll(".xvd-photo-root")) {
-          root.__xvdState.trigger = st;
-          refreshPhotoItem(root);
+        for (const root of scope.querySelectorAll(".xvd-photo-root")) {
+          if (root.__xvdState) {
+            root.__xvdState.trigger = st;
+            refreshPhotoItem(root);
+          }
         }
       }
       // 复制全文、导出推文：每一条推文都显示，排在视频／图片项目之后。
@@ -1560,16 +1577,24 @@
           else container.appendChild(root);
         }
       }
-      for (const root of menu.querySelectorAll(".xvd-action-root")) root.__xvdState.trigger = st;
-      // 若视频或图片项目较晚才出现，仍维持：下载视频 → 复制图片 → 下载图片 → 复制全文 → 导出推文。
-      const order = ["video", "copy", "download", "copytext", "export"].map(existing).filter(Boolean);
-      for (let i = 1; i < order.length; i++) {
-        if (order[i - 1].compareDocumentPosition(order[i]) & 2) order[i - 1].after(order[i]);
+      for (const root of scope.querySelectorAll(".xvd-action-root")) {
+        if (root.__xvdState) root.__xvdState.trigger = st;
       }
-      // 视频项目若较晚才确认，仍排在图片项当前面。
-      const video = existing("video");
-      const firstPhoto = existing("copy") || existing("download");
-      if (video && firstPhoto && (video.compareDocumentPosition(firstPhoto) & 2)) firstPhoto.before(video);
+      // 统一收拢到 container 末尾（最后一个原生项之后），保证顺序且绝不出现在菜单顶部。
+      const order = ["video", "copy", "download", "copytext", "export"].map(existing).filter(Boolean);
+      const items = nativeItems(menu);
+      let lastNative = items.length ? items[items.length - 1] : null;
+      while (lastNative && lastNative.parentElement && lastNative.parentElement !== container) {
+        lastNative = lastNative.parentElement;
+      }
+      let cursor = lastNative && lastNative.parentElement === container ? lastNative : null;
+      for (const el of order) {
+        if (el.parentElement !== container || (cursor && (cursor.compareDocumentPosition(el) & 2))) {
+          if (cursor) cursor.after(el);
+          else container.appendChild(el);
+        }
+        cursor = el;
+      }
     }
 
 
@@ -1848,7 +1873,7 @@
       scanPhotoContextMenus();
       for (const menu of candidateMenus()) {
         if (menu.closest(".xvd-root")) continue;
-        if (!menu.querySelector("[role='menuitem']") && !menu.querySelector("[role='menu']")) continue;
+        if (!nativeItems(menu).length) continue;
         if (isPhotoContextMenu(menu)) continue;
         if (!isShareMenu(menu, pending)) continue;
         const trigger = resolveTrigger(menu);
