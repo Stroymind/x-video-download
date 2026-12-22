@@ -623,36 +623,41 @@
     // 复制 X 原生菜单项目的样式，让「下载视频」看起来像内置功能。
     // v1.4.5：同一菜单只采样一次原生项的 getComputedStyle，避免多次强制回流。
     function sampleMenuStyle(sample) {
-      if (!sample || !win) return null;
+      if (!sample || !win || typeof win.getComputedStyle !== "function") return null;
       const cached = sample.__xvdStyleSample;
       if (cached && now() - cached.at < 2000) return cached;
-      const cs = win.getComputedStyle(sample);
-      const props = {};
-      for (const prop of ["color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"]) {
-        if (cs[prop]) props[prop] = cs[prop];
-      }
-      let iconColor = "";
-      let iconGap = "";
-      const sampleIcon = sample.querySelector("svg");
-      if (sampleIcon) {
-        const ics = win.getComputedStyle(sampleIcon);
-        if (ics.color) iconColor = ics.color;
-        const holder = sampleIcon.parentElement;
-        if (holder && holder !== sample) {
-          const hcs = win.getComputedStyle(holder);
-          const gap = hcs.marginInlineEnd || hcs.marginRight;
-          if (gap && parseFloat(gap) > 0) iconGap = gap;
+      try {
+        const cs = win.getComputedStyle(sample);
+        if (!cs) return null;
+        const props = {};
+        for (const prop of ["color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"]) {
+          if (cs[prop]) props[prop] = cs[prop];
         }
+        let iconColor = "";
+        let iconGap = "";
+        const sampleIcon = sample.querySelector("svg");
+        if (sampleIcon) {
+          const ics = win.getComputedStyle(sampleIcon);
+          if (ics && ics.color) iconColor = ics.color;
+          const holder = sampleIcon.parentElement;
+          if (holder && holder !== sample) {
+            const hcs = win.getComputedStyle(holder);
+            const gap = hcs && (hcs.marginInlineEnd || hcs.marginRight);
+            if (gap && parseFloat(gap) > 0) iconGap = gap;
+          }
+        }
+        let textColor = "";
+        const textNode = [...sample.querySelectorAll("span, div")].find((node) => (node.textContent || "").trim());
+        if (textNode) {
+          const tcs = win.getComputedStyle(textNode);
+          if (tcs && tcs.color) textColor = tcs.color;
+        }
+        const res = { at: now(), props, iconColor, iconGap, textColor, display: cs.display || "" };
+        sample.__xvdStyleSample = res;
+        return res;
+      } catch {
+        return null;
       }
-      let textColor = "";
-      const textNode = [...sample.querySelectorAll("span, div")].find((node) => (node.textContent || "").trim());
-      if (textNode) {
-        const tcs = win.getComputedStyle(textNode);
-        if (tcs.color) textColor = tcs.color;
-      }
-      const res = { at: now(), props, iconColor, iconGap, textColor, display: cs.display || "" };
-      sample.__xvdStyleSample = res;
-      return res;
     }
 
     function adoptNativeStyles(item, sample) {
@@ -670,32 +675,38 @@
     }
 
     function markTheme(root, sample) {
-      if (!win) return;
+      if (!win || typeof win.getComputedStyle !== "function") return;
       if (sample && sample.__xvdThemeSample && now() - sample.__xvdThemeSample.at < 2000) {
         root.classList.toggle("xvd-dark", sample.__xvdThemeSample.dark === true);
         return;
       }
       let node = sample || root.parentElement;
       let dark = null;
-      while (node && dark === null) {
-        const bg = win.getComputedStyle(node).backgroundColor || "";
-        const m = bg.match(/rgba?\(([^)]+)\)/);
-        if (m) {
-          const parts = m[1].split(",").map((v) => parseFloat(v));
-          if (parts.length < 4 || parts[3] > 0.1) {
-            const lum = (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255;
-            dark = lum < 0.5;
+      try {
+        while (node && dark === null) {
+          const cs = win.getComputedStyle(node);
+          const bg = (cs && cs.backgroundColor) || "";
+          const m = bg.match(/rgba?\(([^)]+)\)/);
+          if (m) {
+            const parts = m[1].split(",").map((v) => parseFloat(v));
+            if (parts.length < 4 || parts[3] > 0.1) {
+              const lum = (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255;
+              dark = lum < 0.5;
+            }
+          }
+          node = node.parentElement;
+        }
+        if (dark === null) {
+          const rcs = win.getComputedStyle(root);
+          const color = (rcs && rcs.color) || "";
+          const m = color.match(/rgba?\(([^)]+)\)/);
+          if (m) {
+            const parts = m[1].split(",").map((v) => parseFloat(v));
+            dark = (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255 > 0.5;
           }
         }
-        node = node.parentElement;
-      }
-      if (dark === null) {
-        const color = win.getComputedStyle(root).color || "";
-        const m = color.match(/rgba?\(([^)]+)\)/);
-        if (m) {
-          const parts = m[1].split(",").map((v) => parseFloat(v));
-          dark = (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255 > 0.5;
-        }
+      } catch {
+        dark = false;
       }
       if (sample) sample.__xvdThemeSample = { at: now(), dark: dark === true };
       root.classList.toggle("xvd-dark", dark === true);
@@ -714,9 +725,14 @@
     }
 
     function closeMenu() {
-      const init = { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true };
-      (doc.activeElement || doc.body).dispatchEvent(new KeyboardEvent("keydown", init));
-      doc.dispatchEvent(new KeyboardEvent("keydown", init));
+      try {
+        const init = { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true };
+        const target = doc.activeElement || doc.body || doc.documentElement;
+        if (target && typeof target.dispatchEvent === "function") target.dispatchEvent(new KeyboardEvent("keydown", init));
+        if (typeof doc.dispatchEvent === "function") doc.dispatchEvent(new KeyboardEvent("keydown", init));
+      } catch {
+        /* ignore */
+      }
     }
 
     // 复制图片、图片下载图标（24x24，显示为 18.75px）。
@@ -774,7 +790,7 @@
       // v1.4.2：「下载图片」单击直接下载这条推文的全部原图，不再展开子菜单。
       const activate = (event) => {
         stop(event);
-        const photos = trigger.photos || [];
+        const photos = (state.trigger && state.trigger.photos) || [];
         if (!photos.length) return;
         void downloadPhotos(root, photos);
       };
@@ -789,12 +805,15 @@
       const chevron = root.querySelector(".xvd-menu-chevron-wrap");
       const item = root.querySelector(".xvd-menu-item");
       if (chevron) chevron.hidden = true;
-      item.removeAttribute("aria-haspopup");
-      item.removeAttribute("aria-expanded");
+      if (item && typeof item.removeAttribute === "function") {
+        item.removeAttribute("aria-haspopup");
+        item.removeAttribute("aria-expanded");
+      }
     }
 
     function photoStatus(root, message, isError) {
       const status = root.querySelector(".xvd-photo-status");
+      if (!status) return;
       status.hidden = false;
       status.className = isError ? "xvd-photo-status xvd-status xvd-status-error" : "xvd-photo-status xvd-status";
       status.setAttribute("role", "status");
@@ -808,7 +827,8 @@
     }
 
     async function dataUrlToPngBlob(dataUrl) {
-      const comma = dataUrl.indexOf(",");
+      const comma = String(dataUrl || "").indexOf(",");
+      if (comma < 0) throw new Error("dataUrl");
       const mime = (dataUrl.slice(5, comma).split(";")[0] || "image/jpeg").toLowerCase();
       const binary = atob(dataUrl.slice(comma + 1));
       const bytes = new Uint8Array(binary.length);
@@ -816,14 +836,19 @@
       const blob = new Blob([bytes], { type: mime });
       if (blob.type === "image/png") return blob;
       const bitmap = await createImageBitmap(blob);
-      const canvas = doc.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      canvas.getContext("2d").drawImage(bitmap, 0, 0);
-      if (bitmap.close) bitmap.close();
-      return await new Promise((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("png"))), "image/png")
-      );
+      try {
+        const canvas = doc.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("canvas");
+        ctx.drawImage(bitmap, 0, 0);
+        return await new Promise((resolve, reject) =>
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("png"))), "image/png")
+        );
+      } finally {
+        if (bitmap && bitmap.close) bitmap.close();
+      }
     }
 
     async function copyPhoto(root, photo) {
@@ -846,7 +871,7 @@
       } catch (error) {
         let message = t("copyImageFail");
         try {
-          const r = await Promise.resolve().then(() => runtime.sendMessage({ type: "xvd-fetch-photo", url: photo.url }));
+          const r = await fetchPhotoCached(photo.url);
           if (r && !r.ok && r.message) message = r.message;
         } catch {
           /* 保留默认提示 */
@@ -1059,10 +1084,11 @@
             closeMenu(); // Frame-0：点清晰度立刻关菜单
             let response;
             try {
+              const stStatus = (state.trigger && state.trigger.status) || {};
               response = await runtime.sendMessage({
                 type: "xvd-download-variant",
-                tweetId: state.trigger.status.id,
-                screenName: state.trigger.status.screenName,
+                tweetId: stStatus.id,
+                screenName: stStatus.screenName,
                 url: option.url,
                 uiLang,
               });
@@ -1126,11 +1152,15 @@
     }
 
     function isVisible(el) {
-      if (el.hidden) return false;
+      if (!el || el.hidden) return false;
       if (el.getAttribute("aria-hidden") === "true") return false;
       if (win && typeof win.getComputedStyle === "function") {
-        const cs = win.getComputedStyle(el);
-        if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+        try {
+          const cs = win.getComputedStyle(el);
+          if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+        } catch {
+          return true;
+        }
       }
       return true;
     }
@@ -1398,12 +1428,14 @@
     }
 
     function legacyCopy(text) {
+      const parent = doc.body || doc.documentElement;
+      if (!parent) return false;
       const area = doc.createElement("textarea");
       area.value = text;
       area.setAttribute("readonly", "");
       area.style.position = "fixed";
       area.style.opacity = "0";
-      doc.body.appendChild(area);
+      parent.appendChild(area);
       area.select();
       let ok = false;
       try {
@@ -1489,7 +1521,8 @@
     }
 
     function dataUrlToBytes(dataUrl) {
-      const comma = dataUrl.indexOf(",");
+      const comma = String(dataUrl || "").indexOf(",");
+      if (comma < 0) throw new Error("dataUrl");
       const mime = (dataUrl.slice(5, comma).split(";")[0] || "").toLowerCase();
       const binary = atob(dataUrl.slice(comma + 1));
       const bytes = new Uint8Array(binary.length);
@@ -1506,15 +1539,17 @@
     }
 
     function saveBlob(blob, filename) {
+      const parent = doc.body || doc.documentElement;
+      if (!parent) return;
       const url = URL.createObjectURL(blob);
       const a = doc.createElement("a");
       a.href = url;
       a.download = filename;
       a.style.display = "none";
-      doc.body.appendChild(a);
+      parent.appendChild(a);
       a.click();
       a.remove();
-      win.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (win && win.setTimeout) win.setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
     async function exportPost(root) {
@@ -1566,7 +1601,14 @@
             if (img) failed.push(img);
             continue;
           }
-          const { bytes, mime } = dataUrlToBytes(res.dataUrl);
+          let decoded;
+          try {
+            decoded = dataUrlToBytes(res.dataUrl);
+          } catch {
+            failed.push(img);
+            continue;
+          }
+          const { bytes, mime } = decoded;
           const ext = extFromMime(mime, img.ext);
           const name = "images/" + String(i + 1).padStart(2, "0") + "." + ext;
           entries.push({ name, data: bytes });
@@ -1593,8 +1635,17 @@
     function warmFullPost(st) {
       if (st.fullPromise && now() - st.fullAt < 30000) return st.fullPromise;
       st.fullAt = now();
-      st.fullPromise = resolveFullPost(st).catch(() => null);
-      return st.fullPromise;
+      const p = resolveFullPost(st)
+        .then((post) => {
+          if (!post && st.fullPromise === p) st.fullPromise = null;
+          return post;
+        })
+        .catch(() => {
+          if (st.fullPromise === p) st.fullPromise = null;
+          return null;
+        });
+      st.fullPromise = p;
+      return p;
     }
 
     function subsApi() {
@@ -1691,6 +1742,11 @@
           if (!root.__xvdState) continue;
           root.__xvdState.trigger = st;
           relabelSubs(root);
+        }
+      } else {
+        for (const k of ["subs", "subs-srt"]) {
+          const old = existing(k);
+          if (old) old.remove();
         }
       }
       if (st.photos && st.photos.length) {
@@ -1802,24 +1858,28 @@
     function showNativeToast(message, isError) {
       for (const old of doc.querySelectorAll(".xvd-toast")) old.remove();
       contextToast = null;
+      const parent = doc.body || doc.documentElement;
+      if (!parent) return;
       const toast = doc.createElement("div");
       toast.className = "xvd-toast notranslate" + (isError ? " xvd-toast-error" : "");
       toast.setAttribute("role", "status");
       toast.setAttribute("translate", "no");
       toast.textContent = message;
-      (doc.body || doc.documentElement).appendChild(toast);
+      parent.appendChild(toast);
       contextToast = toast;
       // 强制回流后再加 show class，触发丝滑淡入。
       void toast.offsetWidth;
       toast.classList.add("xvd-toast-show");
       const life = isError ? 2600 : 2200;
-      win.setTimeout(() => {
-        toast.classList.remove("xvd-toast-show");
+      if (win && win.setTimeout) {
         win.setTimeout(() => {
-          if (contextToast === toast) contextToast = null;
-          toast.remove();
-        }, 220);
-      }, life);
+          toast.classList.remove("xvd-toast-show");
+          win.setTimeout(() => {
+            if (contextToast === toast) contextToast = null;
+            toast.remove();
+          }, 220);
+        }, life);
+      }
     }
     // 兼容旧名
     function showContextToast(message, isError) {
@@ -1845,9 +1905,13 @@
       root.appendChild(item);
       const sample = nativeItems(menu)[0] || null;
       adoptNativeStyles(item, sample);
-      if (sample && win) {
-        const scs = win.getComputedStyle(sample);
-        if (scs.display === "flex" || scs.display === "grid") item.style.display = scs.display;
+      if (sample && win && typeof win.getComputedStyle === "function") {
+        try {
+          const scs = win.getComputedStyle(sample);
+          if (scs && (scs.display === "flex" || scs.display === "grid")) item.style.display = scs.display;
+        } catch {
+          /* ignore */
+        }
       }
       markTheme(root, sample || menuRoot(menu));
       keepOpen(root);
@@ -2117,7 +2181,10 @@
       } catch {
         /* ignore */
       }
-      if (win) win.clearTimeout(menuTimer);
+      if (win) {
+        win.clearTimeout(menuTimer);
+        win.clearTimeout(timer);
+      }
       for (const root of doc.querySelectorAll(".xvd-root")) if (root.__xvdState) root.remove();
       if (globalThis.__XVD_STARTED) globalThis.__XVD_STARTED = null;
     }
@@ -2181,7 +2248,7 @@
           microQueued = true;
           Promise.resolve().then(() => {
             microQueued = false;
-            runScanSafe();
+            if (!torn) runScanSafe();
           });
         }
         return;

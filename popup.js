@@ -34,6 +34,7 @@ const STRINGS = {
     asrHintCustom: "支持任意 OpenAI 兼容或本地 Whisper 接口",
     save: "保存",
     saved: "已保存设置",
+    saveFail: "保存失败，请重试",
     badUrl: "接口地址需以 http:// 或 https:// 开头",
     permDenied: "未授予该接口访问权限，请重新点击保存并允许",
     foot: "在 X 推文「分享」菜单中使用下载、字幕与导出",
@@ -65,6 +66,7 @@ const STRINGS = {
     asrHintCustom: "Any OpenAI-compatible or local Whisper server",
     save: "Save",
     saved: "Saved",
+    saveFail: "Failed to save, please try again",
     badUrl: "Base URL must start with http:// or https://",
     permDenied: "Permission to access that host was denied",
     foot: "Use Download, Subtitles & Export in any X Share menu",
@@ -192,14 +194,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   auto.addEventListener("change", () => {
-    chrome.storage.local.set({ autoTranslate: auto.checked });
+    try { chrome.storage.local.set({ autoTranslate: auto.checked }).catch(() => {}); } catch {}
   });
   lang.addEventListener("change", () => {
     lang.value = normalizeLang(lang.value);
-    chrome.storage.local.set({ targetLang: lang.value });
+    try { chrome.storage.local.set({ targetLang: lang.value }).catch(() => {}); } catch {}
   });
   subAuto.addEventListener("change", () => {
-    chrome.storage.local.set({ autoSubtitles: subAuto.checked });
+    try { chrome.storage.local.set({ autoSubtitles: subAuto.checked }).catch(() => {}); } catch {}
   });
   asrProvider.addEventListener("change", () => {
     asrMsg.hidden = true;
@@ -240,14 +242,18 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       }
     }
-    await chrome.storage.local.set({
-      asrProvider: provider,
-      asrKey: key,
-      asrBase: base,
-      asrModel: model,
-    });
-    updateAsrFields();
-    showAsrMsg(s.saved, false);
+    try {
+      await chrome.storage.local.set({
+        asrProvider: provider,
+        asrKey: key,
+        asrBase: base,
+        asrModel: model,
+      });
+      updateAsrFields();
+      showAsrMsg(s.saved, false);
+    } catch {
+      showAsrMsg(s.saveFail, true);
+    }
   });
 
   try {

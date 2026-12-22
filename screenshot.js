@@ -29,16 +29,21 @@
 
   // 依屏幕缩放比例，把 CSS 像素的选取范围换算成截图图片上的像素范围。
   function cropRect(sel, naturalWidth, naturalHeight, viewWidth, viewHeight) {
-    const sx = naturalWidth / viewWidth;
-    const sy = naturalHeight / viewHeight;
-    let x = Math.round(sel.x * sx);
-    let y = Math.round(sel.y * sy);
-    let w = Math.round(sel.w * sx);
-    let h = Math.round(sel.h * sy);
-    x = Math.max(0, Math.min(x, naturalWidth - 1));
-    y = Math.max(0, Math.min(y, naturalHeight - 1));
-    w = Math.max(1, Math.min(w, naturalWidth - x));
-    h = Math.max(1, Math.min(h, naturalHeight - y));
+    const nw = Math.max(1, Number(naturalWidth) || 1);
+    const nh = Math.max(1, Number(naturalHeight) || 1);
+    const vw = Math.max(1, Number(viewWidth) || 1);
+    const vh = Math.max(1, Number(viewHeight) || 1);
+    const s = sel || { x: 0, y: 0, w: 1, h: 1 };
+    const sx = nw / vw;
+    const sy = nh / vh;
+    let x = Math.round((Number(s.x) || 0) * sx);
+    let y = Math.round((Number(s.y) || 0) * sy);
+    let w = Math.round((Number(s.w) || 1) * sx);
+    let h = Math.round((Number(s.h) || 1) * sy);
+    x = Math.max(0, Math.min(x, nw - 1));
+    y = Math.max(0, Math.min(y, nh - 1));
+    w = Math.max(1, Math.min(w, nw - x));
+    h = Math.max(1, Math.min(h, nh - y));
     return { x, y, w, h };
   }
 
@@ -133,6 +138,7 @@
 
     function close() {
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("mouseup", finish, true);
       host.remove();
       if (active && active.host === host) active = null;
     }
@@ -181,11 +187,14 @@
           bg.onerror = resolve;
         });
       }
+      if (!bg.naturalWidth || !bg.naturalHeight) return null;
       const r = cropRect(state.sel, bg.naturalWidth, bg.naturalHeight, window.innerWidth, window.innerHeight);
       const canvas = doc.createElement("canvas");
       canvas.width = r.w;
       canvas.height = r.h;
-      canvas.getContext("2d").drawImage(bg, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(bg, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
       return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     }
 
@@ -215,6 +224,7 @@
       if (!state.sel || state.mode !== "selected") return;
       try {
         const blob = await cropBlob();
+        if (!blob) throw new Error("crop");
         const dataUrlOut = await new Promise((resolve, reject) => {
           const fr = new FileReader();
           fr.onload = () => resolve(fr.result);
@@ -288,6 +298,7 @@
       }
     };
     wrap.addEventListener("mouseup", finish);
+    window.addEventListener("mouseup", finish, true);
 
     function onKey(e) {
       if (e.key === "Escape") {

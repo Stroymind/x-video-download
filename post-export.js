@@ -941,9 +941,10 @@
         const en = opt && opt.uiLang === "en";
         const label = en ? "Quoted post" : "引用推文";
         const sep = en ? ": " : "：";
-        const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
+        const qa = b.author || {};
+        const head = [qa.name, qa.handle ? "@" + qa.handle : ""].filter(Boolean).join(" ");
         const lines = ["**" + label + (head ? sep + escapeMdText(head) : "") + "**" + (b.url ? " · <" + b.url + ">" : ""), ""];
-        lines.push(mdBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt));
+        lines.push(mdBlocks((b.blocks || []).filter((x) => !(x.quotedLink && b.url)), opt));
         parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "list") {
         parts.push(mdList(b, opt));
@@ -985,12 +986,14 @@
   }
 
   function renderMarkdown(post, opt = {}) {
+    post = post || {};
+    const author = post.author || {};
     const out = [];
     if (opt.frontmatter) {
       const fm = ["---"];
       if (post.title) fm.push("title: " + yamlString(post.title));
-      if (post.author.name) fm.push("author: " + yamlString(post.author.name));
-      if (post.author.handle) fm.push("handle: " + yamlString("@" + post.author.handle));
+      if (author.name) fm.push("author: " + yamlString(author.name));
+      if (author.handle) fm.push("handle: " + yamlString("@" + author.handle));
       if (post.date) fm.push("date: " + yamlString(post.date));
       if (post.url) fm.push("source: " + yamlString(post.url));
       fm.push("---");
@@ -999,7 +1002,7 @@
     if (post.title) out.push("# " + escapeMdText(post.title));
     if (!opt.frontmatter) {
       const meta = [];
-      const who = [post.author.name ? "**" + escapeMdText(post.author.name) + "**" : "", post.author.handle ? "(@" + post.author.handle + ")" : ""].filter(Boolean).join(" ");
+      const who = [author.name ? "**" + escapeMdText(author.name) + "**" : "", author.handle ? "(@" + author.handle + ")" : ""].filter(Boolean).join(" ");
       if (who) meta.push(who);
       if (post.date) meta.push(post.date);
       if (post.url) meta.push("<" + post.url + ">");
@@ -1075,9 +1078,10 @@
       } else if (b.t === "quoteTweet") {
         const label = en ? "Quoted post" : "引用推文";
         const sep = en ? ": " : "：";
-        const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
+        const qa = b.author || {};
+        const head = [qa.name, qa.handle ? "@" + qa.handle : ""].filter(Boolean).join(" ");
         const lines = [label + (head ? sep + head : "") + (b.url ? " · " + b.url : "")];
-        const inner = plainBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt);
+        const inner = plainBlocks((b.blocks || []).filter((x) => !(x.quotedLink && b.url)), opt);
         if (inner) lines.push(inner);
         parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "list") {
@@ -1088,10 +1092,12 @@
   }
 
   function renderPlainText(post, opt = {}) {
+    post = post || {};
+    const author = post.author || {};
     const out = [];
     if (post.title) out.push(post.title);
     const meta = [];
-    const who = [post.author.name || "", post.author.handle ? "(@" + post.author.handle + ")" : ""].filter(Boolean).join(" ");
+    const who = [author.name || "", author.handle ? "(@" + author.handle + ")" : ""].filter(Boolean).join(" ");
     if (who) meta.push(who);
     if (post.date) meta.push(post.date);
     if (post.url) meta.push(post.url);
@@ -1133,9 +1139,10 @@
         const en = opt && opt.uiLang === "en";
         const label = en ? "Quoted post" : "引用推文";
         const sep = en ? ": " : "：";
-        const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).map(escapeHtml).join(" ");
+        const qa = b.author || {};
+        const head = [qa.name, qa.handle ? "@" + qa.handle : ""].filter(Boolean).map(escapeHtml).join(" ");
         out.push(
-          "<blockquote><p><strong>" + label + (head ? sep + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
+          "<blockquote><p><strong>" + label + (head ? sep + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks((b.blocks || []).filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
         );
       } else if (b.t === "list") {
         const tag = b.ordered ? "ol" : "ul";
@@ -1152,10 +1159,12 @@
   }
 
   function renderHtml(post, opt = {}) {
+    post = post || {};
+    const author = post.author || {};
     const out = ['<meta charset="utf-8"><!--StartFragment--><article>'];
     if (post.title) out.push("<h1>" + escapeHtml(post.title) + "</h1>");
     const meta = [];
-    const who = [post.author.name ? "<strong>" + escapeHtml(post.author.name) + "</strong>" : "", post.author.handle ? "(@" + escapeHtml(post.author.handle) + ")" : ""].filter(Boolean).join(" ");
+    const who = [author.name ? "<strong>" + escapeHtml(author.name) + "</strong>" : "", author.handle ? "(@" + escapeHtml(author.handle) + ")" : ""].filter(Boolean).join(" ");
     if (who) meta.push(who);
     if (post.date) meta.push(escapeHtml(post.date));
     if (post.url) meta.push('<a href="' + escapeHtml(post.url) + '">' + escapeHtml(post.url) + "</a>");

@@ -170,6 +170,13 @@
 
     const tracked = new Map(); // video -> state
     const byKey = new Map(); // cacheKey (mediaId or tweetId) -> cues result
+    const BY_KEY_MAX = 80;
+    function cachePut(key, val) {
+      if (!key) return;
+      byKey.delete(key);
+      byKey.set(key, val);
+      while (byKey.size > BY_KEY_MAX) byKey.delete(byKey.keys().next().value);
+    }
 
     function t(key) {
       const helpers = globalThis.__XVD_HELPERS;
@@ -245,24 +252,31 @@
 
     // 尝试直接读取浏览器已加载的 <video>.textTracks 作为免费备用字幕源。
     async function tryDomTextTracks(video) {
-      const tracks = video && video.textTracks;
-      if (!tracks || !tracks.length) return null;
       let picked = null;
-      for (let i = 0; i < tracks.length; i++) {
-        const tr = tracks[i];
-        if (!tr || (tr.kind && tr.kind !== "captions" && tr.kind !== "subtitles")) continue;
-        if (tr.cues && tr.cues.length) {
-          picked = tr;
-          break;
-        }
-      }
-      if (!picked || !picked.cues || !picked.cues.length) return null;
       const rawCues = [];
-      for (let i = 0; i < picked.cues.length; i++) {
-        const c = picked.cues[i];
-        const text = String(c.text || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-        if (!text) continue;
-        rawCues.push({ start: Number(c.startTime) || 0, end: Number(c.endTime) || 0, text });
+      try {
+        const tracks = video && video.textTracks;
+        if (!tracks || !tracks.length) return null;
+        for (let i = 0; i < tracks.length; i++) {
+          const tr = tracks[i];
+          if (!tr || (tr.kind && tr.kind !== "captions" && tr.kind !== "subtitles")) continue;
+          if (tr.cues && tr.cues.length) {
+            picked = tr;
+            break;
+          }
+        }
+        if (!picked || !picked.cues || !picked.cues.length) return null;
+        for (let i = 0; i < picked.cues.length; i++) {
+          const c = picked.cues[i];
+          if (!c) continue;
+          const text = String(c.text || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          const start = Number(c.startTime) || 0;
+          const end = Math.max(start + 0.2, Number(c.endTime) || start + 2);
+          rawCues.push({ start, end, text });
+        }
+      } catch {
+        return null;
       }
       if (!rawCues.length) return null;
       const srcLang = picked.language || guessLangFromText(rawCues.map((c) => c.text).join(" "));
@@ -348,10 +362,20 @@
         btn.title = st.showing ? t("pillOn") : t("pillOff");
       }
       // 小尺寸视频卡片上降低字幕底部抬高，避免遮挡画面主体。
-      const rect = st.host && st.host.getBoundingClientRect ? st.host.getBoundingClientRect() : null;
+      let rect = null;
+      try {
+        rect = st.host && st.host.getBoundingClientRect ? st.host.getBoundingClientRect() : null;
+      } catch {
+        rect = null;
+      }
       const compact = rect && rect.height > 0 && rect.height < 260;
       st.stage.classList.toggle("xvd-sub-compact", !!compact);
-      const isFs = !!(doc.fullscreenElement && (doc.fullscreenElement === st.host || doc.fullscreenElement.contains(st.host)));
+      let isFs = false;
+      try {
+        isFs = !!(doc.fullscreenElement && (doc.fullscreenElement === st.host || (typeof doc.fullscreenElement.contains === "function" && doc.fullscreenElement.contains(st.host))));
+      } catch {
+        isFs = false;
+      }
       st.stage.classList.toggle("xvd-sub-fullscreen", isFs);
     }
 
@@ -366,11 +390,12 @@
         if (manual) toast(t("noVideo"), true);
         return null;
       }
-      const key = cacheKeyOf(ctx, settings.targetLang);
+      const reqLang = settings.targetLang;
+      const key = cacheKeyOf(ctx, reqLang);
       if (!force && key && byKey.has(key)) {
         const hit = byKey.get(key);
         st.cues = hit.cues;
-        st.lang = settings.targetLang;
+        st.lang = reqLang;
         st.needsKey = false;
         st.showing = true;
         st.lastIdx = -1;
@@ -379,8 +404,11 @@
         ensureRaf(st);
         return hit;
       }
-      if (st.loading) return st.pendingJob || null;
+      if (st.loading && st.loadingLang === reqLang) return st.pendingJob || null;
+      const gen = (st.reqGen || 0) + 1;
+      st.reqGen = gen;
       st.loading = true;
+      st.loadingLang = reqLang;
       st.needsKey = false;
       updateButton(st);
 
@@ -393,7 +421,7 @@
             screenName: ctx.status.screenName,
             mediaId: ctx.mediaId,
             mediaIndex: ctx.mediaIndex,
-            targetLang: settings.targetLang,
+            targetLang: reqLang,
             uiLang: currentUiLang(),
             nativeOnly,
             force,
@@ -405,14 +433,24 @@
           const domRes = await tryDomTextTracks(st.video).catch(() => null);
           if (domRes && domRes.ok) res = domRes;
         }
+        if (res && res.ok && Array.isArray(res.cues) && res.cues.length && key) {
+          cachePut(key, res);
+        }
+        // 若请求期间用户切换了译文语言或发起了更新的请求，丢弃过期写入以免语言错配。
+        if (st.reqGen !== gen) return res;
         st.loading = false;
+        st.loadingLang = "";
         st.pendingJob = null;
         if (!st.video.isConnected || torn) return res;
+        if (settings.targetLang !== reqLang) {
+          updateButton(st);
+          if (st.showing || manual) return loadSubtitles(st, { manual, nativeOnly, force });
+          return res;
+        }
         if (res && res.ok && Array.isArray(res.cues) && res.cues.length) {
           st.cues = res.cues;
-          st.lang = settings.targetLang;
+          st.lang = reqLang;
           st.needsKey = false;
-          if (key) byKey.set(key, res);
           if (!st.userOff || manual) {
             st.showing = true;
             st.lastIdx = -1;
@@ -716,20 +754,27 @@
       const srt = buildSrt(cues);
       const blob = new Blob(["\ufeff" + srt], { type: "text/plain;charset=utf-8" });
       const helpers = globalThis.__XVD_HELPERS;
-      if (helpers && typeof helpers.saveBlob === "function") {
-        helpers.saveBlob(blob, `${handle}_${id}_bilingual.srt`);
-      } else {
-        const url = URL.createObjectURL(blob);
-        const a = doc.createElement("a");
-        a.href = url;
-        a.download = `${handle}_${id}_bilingual.srt`;
-        a.style.display = "none";
-        doc.body.appendChild(a);
-        a.click();
-        a.remove();
-        if (win) win.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      try {
+        if (helpers && typeof helpers.saveBlob === "function") {
+          helpers.saveBlob(blob, `${handle}_${id}_bilingual.srt`);
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = doc.createElement("a");
+          a.href = url;
+          a.download = `${handle}_${id}_bilingual.srt`;
+          a.style.display = "none";
+          const parent = doc.body || doc.documentElement;
+          if (parent) {
+            parent.appendChild(a);
+            a.click();
+            a.remove();
+          }
+          if (win && win.setTimeout) win.setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }
+        toast(t("srtSaved"), false);
+      } catch {
+        toast(t("fail"), true);
       }
-      toast(t("srtSaved"), false);
     }
 
     function teardown() {

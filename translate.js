@@ -105,8 +105,10 @@
 
   // 取出推文文字，保留换行。
   function textOf(el) {
+    if (!el) return "";
     let out = "";
     const walk = (node) => {
+      if (!node || !node.childNodes) return;
       for (const child of node.childNodes) {
         if (child.nodeType === 3) out += child.nodeValue;
         else if (child.nodeType === 1) {
@@ -270,10 +272,11 @@
     }
 
     function placeRoot(textEl, root) {
+      if (!textEl) return;
       // 放在原文正下方；若原文外层是只包住原文的容器，就放在该容器之后，避免破坏排版。
       let anchor = textEl;
       const parent = textEl.parentElement;
-      if (parent && parent.children.length === 1 && !parent.matches("article")) anchor = parent;
+      if (parent && parent.children && parent.children.length === 1 && !parent.matches("article") && parent.parentElement) anchor = parent;
       // 清除紧邻 anchor 后方的旧实例或重复译文节点
       let sib = anchor.nextElementSibling;
       while (sib && sib.classList && sib.classList.contains("xvdt-root")) {
@@ -281,7 +284,11 @@
         if (sib !== root) sib.remove();
         sib = next;
       }
-      if (anchor.nextSibling !== root) anchor.after(root);
+      try {
+        if (typeof anchor.after === "function" && anchor.nextSibling !== root) anchor.after(root);
+      } catch {
+        /* ignore detached anchor */
+      }
     }
 
     function applyTheme(root, textEl) {
@@ -440,6 +447,11 @@
           if (!st || !st.textEl.isConnected) continue;
           const text = textOf(st.textEl);
           const lang = settings.targetLang;
+          if (!shouldTranslateFor(text, lang, st.textEl.getAttribute("lang"))) {
+            st.status = "skip";
+            render(st);
+            continue;
+          }
           const key = lang + "\u0000" + text;
           if (memory.has(key)) {
             st.source = text;
@@ -498,13 +510,15 @@
       for (const item of batch) {
         const { st, key, text } = item;
         const result = results && results[textIndex.get(text)];
-        if (settings.targetLang !== lang) {
-          st.status = "idle";
-          maybeTranslate(st);
-        } else if (result && result.ok && typeof result.translatedText === "string") {
+        if (result && result.ok && typeof result.translatedText === "string") {
           memory.set(key, result.translatedText);
           while (memory.size > SESSION_CACHE_MAX) memory.delete(memory.keys().next().value);
           savedAny = true;
+        }
+        if (settings.targetLang !== lang || (st.textEl.isConnected && textOf(st.textEl) !== text)) {
+          st.status = "idle";
+          maybeTranslate(st);
+        } else if (result && result.ok && typeof result.translatedText === "string") {
           st.translated = result.translatedText.trim();
           st.lang = lang;
           st.status = "done";

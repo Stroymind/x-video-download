@@ -186,7 +186,7 @@
   color: #ff6b75;
 }
 
-/* 中英对照译文：放在原文下方，外观接近 X 原生的「翻译推文」。 */
+/* 中英对照译文：直接以纯文字显示在原文下方，左对齐无竖杠，贴近 X 原生观感。 */
 .xvdt-root {
   --xvdt-line: #cfd9de;
   --xvdt-muted: #536471;
@@ -194,7 +194,7 @@
   --xvdt-link: #1d9bf0;
   display: block;
   box-sizing: border-box;
-  margin: 4px 0 2px;
+  margin: 6px 0 2px;
   padding: 0;
   font-size: 15px;
   line-height: 20px;
@@ -214,9 +214,8 @@
 
 .xvdt-text {
   display: block;
-  margin: 2px 0 2px;
-  padding: 0 0 0 12px;
-  border-left: 2px solid var(--xvdt-line);
+  margin: 0 0 2px;
+  padding: 0;
   color: var(--xvdt-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -234,7 +233,7 @@
 
 .xvdt-toggle {
   display: inline-block;
-  margin: 2px 0 0 14px;
+  margin: 2px 0 0;
   padding: 0;
   border: 0;
   background: transparent;

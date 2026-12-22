@@ -240,7 +240,9 @@ async function loadTweet(id, screenName) {
     }
     let data = null;
     let firstError = null;
+    let triedSyndication = false;
     if (Date.now() >= syndicationBlockedUntil) {
+      triedSyndication = true;
       try {
         data = await loadFromSyndication(id);
       } catch (error) {
@@ -248,9 +250,17 @@ async function loadTweet(id, screenName) {
       }
     }
     if (!data) {
-      // v1.5.0：syndication 失败（目前常见 403）时改用 FxTwitter 公开接口。
+      // syndication 失败或冷却中时改用 FxTwitter 公开接口。
       const fx = await fetchFxTweet(id, screenName);
       data = fx ? fxToSyndication(fx) : null;
+    }
+    if (!data && !triedSyndication) {
+      // FxTwitter 也失败时，再兜底尝试一次 syndication（防止冷却期内服务已恢复）。
+      try {
+        data = await loadFromSyndication(id);
+      } catch (error) {
+        firstError = error;
+      }
     }
     if (!data) throw firstError && firstError.code === "missing" ? firstError : codedError(firstError ? firstError.code : "missing");
     const entry = { at: Date.now(), data };
@@ -644,7 +654,9 @@ const SUB_ERRORS = {
   "no-key": "这个视频没有自带字幕轨。请在扩展弹窗「无字幕语音识别」中填入 API Key（Groq 可免费申请）",
   "no-video": "找不到这个视频的音轨",
   "no-speech": "这个视频没有可识别的语音",
-  "too-long": "视频超过 60 分钟，暂不支持生成字幕",
+  "too-long": "视频超过 60 分钟或音轨过大，暂不支持生成字幕",
+  missing: "找不到这条公开推文，可能是非公开或已删除",
+  restricted: "此推文为锁推或受年龄限制，无法读取视频",
   "asr-auth": "语音识别 API Key 无效，请在扩展弹窗中重新填写",
   "asr-rate": "语音识别请求太频繁，请稍后再试",
   "asr-fail": "语音识别失败，请稍后再试",
@@ -655,7 +667,9 @@ const SUB_ERRORS_EN = {
   "no-key": "This video has no caption track. Add an API key under \"Speech-to-text (ASR)\" in the popup (Groq is free)",
   "no-video": "Couldn't find this video's audio",
   "no-speech": "No speech detected in this video",
-  "too-long": "Videos over 60 minutes aren't supported yet",
+  "too-long": "Video is over 60 minutes or audio exceeds the upload limit",
+  missing: "Couldn't find this public post (it may be private or deleted)",
+  restricted: "This post is protected or age-restricted",
   "asr-auth": "Speech-to-text API key is invalid, please update it in the popup",
   "asr-rate": "Speech-to-text rate limit reached, try again shortly",
   "asr-fail": "Speech-to-text failed, please try again",
@@ -748,6 +762,7 @@ async function fetchText(url, ms = 10000) {
 }
 
 async function fetchAllBytes(urls, concurrency = 8) {
+  if (!urls || !urls.length) return [];
   const out = new Array(urls.length);
   let next = 0;
   async function worker() {
@@ -797,7 +812,9 @@ async function audioBlobFor(entry, master) {
     const urls = [playlist.init, ...playlist.segments.map((s) => s.uri)].filter((u) => u && isTwimgVideoUrl(u));
     if (!urls.length) throw codedError("no-video");
     const parts = await fetchAllBytes(urls);
-    return { blob: new Blob(parts, { type: "audio/mp4" }), name: "audio.m4a" };
+    const blob = new Blob(parts, { type: "audio/mp4" });
+    if (blob.size > 24 * 1024 * 1024) throw codedError("too-long");
+    return { blob, name: "audio.m4a" };
   }
   // 没有 HLS 时退回最小的 MP4（带音轨）。
   const mp4s = entry.variants.filter((v) => /mp4/i.test(String(v.content_type || v.url)) && isTwimgVideoUrl(v.url)).sort((a, b) => (a.bitrate || 0) - (b.bitrate || 0));
@@ -1185,7 +1202,8 @@ const HANDLERS = {
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const handler = message && typeof message.type === "string" ? HANDLERS[message.type] : null;
+  const type = message && typeof message.type === "string" ? message.type : "";
+  const handler = type && Object.prototype.hasOwnProperty.call(HANDLERS, type) ? HANDLERS[type] : null;
   if (!handler) return;
   const uiLang = resolveUiLang(message);
   if (!allowedSender(sender)) {
