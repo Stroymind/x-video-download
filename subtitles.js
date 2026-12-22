@@ -345,22 +345,7 @@
     }
 
     function updateButton(st) {
-      const btn = st.btn;
-      if (!btn) return;
-      btn.classList.toggle("xvd-sub-btn-on", !!st.showing);
-      btn.classList.toggle("xvd-sub-btn-loading", !!st.loading);
-      btn.classList.toggle("xvd-sub-btn-setup", !!st.needsKey);
-      btn.setAttribute("aria-pressed", st.showing ? "true" : "false");
-      if (st.loading) {
-        st.btnLabel.textContent = t("loading");
-        btn.title = t("loading");
-      } else if (st.needsKey) {
-        st.btnLabel.textContent = t("setupKey");
-        btn.title = t("setupKey");
-      } else {
-        st.btnLabel.textContent = t("pill");
-        btn.title = st.showing ? t("pillOn") : t("pillOff");
-      }
+      if (!st || !st.stage) return;
       // 小尺寸视频卡片上降低字幕底部抬高，避免遮挡画面主体。
       let rect = null;
       try {
@@ -560,17 +545,6 @@
       box.append(dstEl, srcEl);
       stage.appendChild(box);
 
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "xvd-sub-btn notranslate";
-      btn.setAttribute("translate", "no");
-      btn.setAttribute("data-xvd", "1");
-      btn.setAttribute("aria-pressed", "false");
-      btn.appendChild(ccSvg(doc));
-      const btnLabel = doc.createElement("span");
-      btnLabel.className = "xvd-sub-btn-label";
-      btn.appendChild(btnLabel);
-
       const st = {
         video,
         host,
@@ -578,8 +552,8 @@
         box,
         dstEl,
         srcEl,
-        btn,
-        btnLabel,
+        btn: null,
+        btnLabel: null,
         cues: null,
         lang: settings.targetLang,
         showing: false,
@@ -594,23 +568,6 @@
         cleanup: [],
       };
 
-      const stopBubble = (e) => {
-        e.stopPropagation();
-        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-      };
-      for (const ev of ["pointerdown", "mousedown", "pointerup", "mouseup", "touchstart", "touchend"]) {
-        btn.addEventListener(ev, stopBubble, true);
-      }
-      btn.addEventListener(
-        "click",
-        (e) => {
-          e.preventDefault();
-          stopBubble(e);
-          toggleVideo(st);
-        },
-        true
-      );
-
       const on = (el, type, fn, opts) => {
         el.addEventListener(type, fn, opts);
         st.cleanup.push(() => el.removeEventListener(type, fn, opts));
@@ -621,10 +578,12 @@
         updateCueDisplay(st);
       });
       on(video, "play", () => {
+        updateButton(st);
         ensureRaf(st);
         maybeAutoLoad(st);
       });
       on(video, "playing", () => {
+        updateButton(st);
         ensureRaf(st);
         maybeAutoLoad(st);
       });
@@ -637,14 +596,10 @@
         st.box.hidden = true;
         st.lastIdx = -1;
       });
-      on(host, "mouseenter", () => {
-        host.classList.add("xvd-sub-hover");
-        updateButton(st);
-      });
-      on(host, "mouseleave", () => host.classList.remove("xvd-sub-hover"));
       on(doc, "fullscreenchange", () => updateButton(st));
 
-      host.append(stage, btn);
+      // v1.5.2：不在视频右上角叠加任何悬浮按钮，保持播放器画面纯净，字幕开关统一放在分享菜单中。
+      host.appendChild(stage);
       tracked.set(video, st);
       updateButton(st);
 
