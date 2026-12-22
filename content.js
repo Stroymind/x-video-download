@@ -804,10 +804,10 @@
     function refreshPhotoItem(root) {
       const chevron = root.querySelector(".xvd-menu-chevron-wrap");
       const item = root.querySelector(".xvd-menu-item");
-      if (chevron) chevron.hidden = true;
+      if (chevron && !chevron.hidden) chevron.hidden = true;
       if (item && typeof item.removeAttribute === "function") {
-        item.removeAttribute("aria-haspopup");
-        item.removeAttribute("aria-expanded");
+        if (item.hasAttribute && item.hasAttribute("aria-haspopup")) item.removeAttribute("aria-haspopup");
+        if (item.hasAttribute && item.hasAttribute("aria-expanded")) item.removeAttribute("aria-expanded");
       }
     }
 
@@ -2206,11 +2206,19 @@
           list.push(String(error && error.stack ? error.stack : error));
         }
         console.error("X 视频下载：处理分享菜单时发生错误", error);
+      } finally {
+        // 丢弃本次 scan() 自身 DOM 操作产生的变更记录，从根源杜绝 MutationObserver 自触发死循环。
+        try {
+          if (observer && typeof observer.takeRecords === "function") observer.takeRecords();
+        } catch {
+          /* ignore */
+        }
       }
     }
 
     function nodeLooksLikeMenu(node) {
       if (!node || node.nodeType !== 1) return false;
+      if (node.classList && (node.classList.contains("xvd-root") || node.classList.contains("xvd-toast"))) return false;
       try {
         if (node.matches && node.matches("[role='menu'], [data-testid='Dropdown'], [data-share-menu], [data-base-ui-portal]")) return true;
         if (node.querySelector && node.querySelector("[role='menu'], [data-testid='Dropdown'], [data-share-menu], [data-base-ui-portal]")) return true;
@@ -2222,26 +2230,40 @@
 
     // v1.4.3：菜单节点出现时走 microtask 同帧扫描（0ms）。
     // v1.4.5：其他 DOM 变化（时间轴滚动、视频播放计时等，每秒上百次）只有在菜单开着时才触发扫描。
+    // v1.4.10：忽略插件自身节点变更；菜单已打开后的普通属性变化走防抖定时器，彻底杜绝微任务自激循环。
     function schedule(mutations) {
       if (!win || torn) return;
       let urgent = false;
+      let relevant = false;
       if (mutations && mutations.length) {
         for (const m of mutations) {
+          if (m.target && m.target.closest && m.target.closest(".xvd-root, .xvd-toast, .xvdt-root, .xvd-sub-stage, .xvd-sub-btn")) {
+            continue;
+          }
           if (m.type === "attributes") {
-            if (m.attributeName === "aria-expanded" && m.target.getAttribute && m.target.getAttribute("aria-expanded") === "true") urgent = true;
-            else if (menuOpen) urgent = true;
-            if (urgent) break;
+            if (m.attributeName === "aria-expanded" && m.target.getAttribute && m.target.getAttribute("aria-expanded") === "true") {
+              urgent = true;
+              relevant = true;
+              break;
+            }
+            if (menuOpen) relevant = true;
             continue;
           }
           for (const n of m.addedNodes || []) {
+            if (n && n.nodeType === 1 && n.classList && (n.classList.contains("xvd-root") || n.classList.contains("xvd-toast") || n.classList.contains("xvdt-root"))) continue;
+            relevant = true;
             if (nodeLooksLikeMenu(n)) {
               urgent = true;
               break;
             }
           }
           if (urgent) break;
+          for (const n of m.removedNodes || []) {
+            if (n && n.nodeType === 1 && n.classList && (n.classList.contains("xvd-root") || n.classList.contains("xvd-toast") || n.classList.contains("xvdt-root"))) continue;
+            if (menuOpen) relevant = true;
+          }
         }
-        if (!urgent && !menuOpen) return;
+        if (!urgent && (!menuOpen || !relevant)) return;
       }
       if (urgent) {
         if (!microQueued) {

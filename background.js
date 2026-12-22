@@ -493,6 +493,11 @@ async function fetchJson(url) {
   }
 }
 
+function safeEncode(s) {
+  const clean = String(s || "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+  return encodeURIComponent(clean);
+}
+
 async function translateText(text, targetLang, uiLang) {
   const tl = normalizeLang(targetLang);
   const key = tl + "\u0000" + text;
@@ -502,7 +507,7 @@ async function translateText(text, targetLang, uiLang) {
     translateCache.set(key, hit);
     return { ok: true, ...hit, cached: true };
   }
-  const q = encodeURIComponent(text);
+  const q = safeEncode(text);
   let result = null;
   let sawResponse = false;
   if (Date.now() >= gtxBlockedUntil) {
@@ -563,7 +568,7 @@ function parseBatch(data, count) {
 }
 
 async function postBatch(endpoint, texts, tl) {
-  const body = texts.map((t) => "q=" + encodeURIComponent(t)).join("&");
+  const body = texts.map((t) => "q=" + safeEncode(t)).join("&");
   const response = await fetch(endpoint + "&sl=auto&tl=" + tl, {
     method: "POST",
     credentials: "omit",

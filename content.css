@@ -98,13 +98,14 @@
   transform: rotate(90deg);
 }
 
-.xvd-panel {
+.xvd-root .xvd-panel {
   display: block;
+  flex-direction: column;
   border-top: 1px solid var(--xvd-line);
   padding: 4px 0;
 }
 
-.xvd-panel[hidden] {
+.xvd-root .xvd-panel[hidden] {
   display: none !important;
 }
 

@@ -133,6 +133,10 @@ function applyUiLang(lang) {
   for (const b of document.querySelectorAll("#uiLang button")) {
     b.setAttribute("aria-pressed", b.dataset.lang === uiLang ? "true" : "false");
   }
+  const asrMsg = document.getElementById("asrMsg");
+  if (asrMsg) asrMsg.hidden = true;
+  const shotMsg = document.getElementById("screenshotMsg");
+  if (shotMsg) shotMsg.hidden = true;
   updateAsrFields();
 }
 
