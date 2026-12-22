@@ -1,16 +1,26 @@
-// 框选截图：后台脚本截取当前可见标签页后注入这个脚本，显示类似微信的框选画面。
-// 可拖动选取范围，放开后可「复制」（Enter）、「下载」或「×」取消（Esc）；直接重新拖动即可重选。
+// 框选截图（v1.5.0）：极简无按钮设计——拖动鼠标框选区域，松手即自动保存 PNG 并复制到剪贴板；Esc 或右键取消。
 
 (function xvdScreenshot() {
   if (globalThis.__XVD_SHOT_LOADED) return;
   globalThis.__XVD_SHOT_LOADED = true;
 
-  const MIN_SIZE = 3;
+  const MIN_SIZE = 4;
 
-  // v1.4.2：界面语言（chrome.storage.sync 的 uiLang，默认 zh）。
   const SHOT_STRINGS = {
-    zh: { hint: "拖动鼠标框选范围 · Esc 取消", copy: "复制", download: "下载", cancel: "取消", copied: "已复制截图", copyFail: "无法复制截图，请改用「下载」", downloadStarted: "已开始下载截图", downloadFail: "下载失败" },
-    en: { hint: "Drag to select an area · Esc to cancel", copy: "Copy", download: "Download", cancel: "Cancel", copied: "Screenshot copied", copyFail: "Couldn't copy screenshot, try \"Download\" instead", downloadStarted: "Screenshot download started", downloadFail: "Download failed" },
+    zh: {
+      hint: "拖动框选区域，松手即保存并复制 · Esc 取消",
+      savedBoth: "已保存并复制截图",
+      savedOnly: "已保存截图",
+      copiedOnly: "已复制截图",
+      saveFail: "截图保存失败，请重试",
+    },
+    en: {
+      hint: "Drag to select — release to save & copy · Esc to cancel",
+      savedBoth: "Screenshot saved & copied",
+      savedOnly: "Screenshot saved",
+      copiedOnly: "Screenshot copied",
+      saveFail: "Couldn't save screenshot, please try again",
+    },
   };
   let shotLang = "zh";
   function st(key) {
@@ -83,17 +93,13 @@
     style.textContent = `
       .wrap{position:fixed;inset:0;cursor:crosshair;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;}
       .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;}
-      .mask{position:absolute;inset:0;background:rgba(0,0,0,.45);pointer-events:none;}
-      .sel{position:absolute;border:1.5px solid #1d9bf0;box-shadow:0 0 0 100000px rgba(0,0,0,.45);box-sizing:border-box;display:none;cursor:move;}
-      .size{position:absolute;left:0;top:-26px;background:rgba(0,0,0,.75);color:#fff;font-size:12px;line-height:18px;padding:2px 6px;border-radius:4px;white-space:nowrap;pointer-events:none;}
-      .size.inside{top:4px;left:4px;}
-      .hint{position:absolute;left:50%;top:24px;transform:translateX(-50%);background:rgba(0,0,0,.72);color:#fff;font-size:13px;padding:6px 12px;border-radius:6px;pointer-events:none;}
-      .bar{position:absolute;display:none;gap:4px;background:#fff;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.28);padding:4px;z-index:2;}
-      .bar button{all:unset;cursor:pointer;font-size:13px;line-height:20px;padding:4px 10px;border-radius:4px;color:#0f1419;}
-      .bar button:hover{background:#e8f5fd;}
-      .bar button.primary{background:#1d9bf0;color:#fff;}
-      .bar button.primary:hover{background:#1a8cd8;}
-      .toast{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.78);color:#fff;font-size:14px;padding:10px 16px;border-radius:8px;display:none;}
+      .mask{position:absolute;inset:0;background:rgba(0,0,0,.42);pointer-events:none;}
+      .sel{position:absolute;border:1.5px solid #1d9bf0;box-shadow:0 0 0 100000px rgba(0,0,0,.42);box-sizing:border-box;display:none;pointer-events:none;}
+      .size{position:absolute;left:0;top:-26px;background:rgba(15,20,25,.82);color:#fff;font-size:12px;line-height:18px;padding:2px 7px;border-radius:5px;white-space:nowrap;pointer-events:none;}
+      .size.inside{top:6px;left:6px;}
+      .hint{position:absolute;left:50%;top:24px;transform:translateX(-50%);background:rgba(15,20,25,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#f7f9f9;font-size:13px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.1);pointer-events:none;white-space:nowrap;}
+      .toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:rgba(39,44,48,.94);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#f7f9f9;font-size:14px;font-weight:500;padding:11px 18px;border-radius:12px;border:1px solid rgba(255,255,255,.08);box-shadow:0 8px 24px rgba(0,0,0,.32);display:none;pointer-events:none;white-space:nowrap;}
+      .toast.error{background:rgba(244,33,46,.92);}
     `;
     shadow.appendChild(style);
 
@@ -113,28 +119,14 @@
     const hint = doc.createElement("div");
     hint.className = "hint";
     hint.textContent = st("hint");
-    const bar = doc.createElement("div");
-    bar.className = "bar";
     const toast = doc.createElement("div");
     toast.className = "toast";
-    const mkBtn = (label, cls, fn) => {
-      const b = doc.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      if (cls) b.className = cls;
-      b.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        fn();
-      });
-      bar.appendChild(b);
-      return b;
-    };
-    wrap.append(bg, mask, selBox, hint, bar, toast);
+
+    wrap.append(bg, mask, selBox, hint, toast);
     shadow.appendChild(wrap);
     (doc.documentElement || doc.body).appendChild(host);
 
-    const state = { mode: "idle", startX: 0, startY: 0, sel: null, moveFrom: null };
+    const state = { mode: "idle", startX: 0, startY: 0, sel: null, busy: false };
 
     function close() {
       window.removeEventListener("keydown", onKey, true);
@@ -157,30 +149,15 @@
       size.classList.toggle("inside", s.y < 28);
     }
 
-    function placeBar() {
-      const s = state.sel;
-      bar.style.display = "flex";
-      const bw = bar.offsetWidth || 220;
-      const bh = bar.offsetHeight || 34;
-      let left = s.x + s.w - bw;
-      let top = s.y + s.h + 6;
-      if (top + bh > window.innerHeight - 4) top = s.y - bh - 6;
-      if (top < 4) top = Math.max(4, s.y + s.h - bh - 6);
-      left = Math.max(4, Math.min(left, window.innerWidth - bw - 4));
-      bar.style.left = `${left}px`;
-      bar.style.top = `${top}px`;
-    }
-
     function reset() {
       state.mode = "idle";
       state.sel = null;
       selBox.style.display = "none";
-      bar.style.display = "none";
       mask.style.display = "block";
       hint.style.display = "block";
     }
 
-    async function cropBlob() {
+    async function cropBlob(sel) {
       if (!bg.complete || !bg.naturalWidth) {
         await new Promise((resolve) => {
           bg.onload = resolve;
@@ -188,7 +165,7 @@
         });
       }
       if (!bg.naturalWidth || !bg.naturalHeight) return null;
-      const r = cropRect(state.sel, bg.naturalWidth, bg.naturalHeight, window.innerWidth, window.innerHeight);
+      const r = cropRect(sel, bg.naturalWidth, bg.naturalHeight, window.innerWidth, window.innerHeight);
       const canvas = doc.createElement("canvas");
       canvas.width = r.w;
       canvas.height = r.h;
@@ -198,104 +175,107 @@
       return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     }
 
-    function showToast(text) {
+    function showToast(text, isError) {
       toast.textContent = text;
+      toast.classList.toggle("error", !!isError);
       toast.style.display = "block";
     }
 
-    async function copy() {
-      if (!state.sel || state.mode !== "selected") return;
-      try {
-        const blobPromise = cropBlob().then((b) => {
-          if (!b) throw new Error("crop");
-          return b;
-        });
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
-        bar.style.display = "none";
-        showToast(st("copied"));
-        setTimeout(close, 700);
-      } catch {
-        showToast(st("copyFail"));
-        setTimeout(() => (toast.style.display = "none"), 1500);
-      }
-    }
+    // 松手即自动保存 PNG 并写入剪贴板（无多余按钮，即截即用）。
+    async function captureNow(sel) {
+      if (state.busy) return;
+      state.busy = true;
+      state.mode = "saving";
+      hint.style.display = "none";
+      selBox.style.display = "none";
+      mask.style.display = "none";
+      bg.style.display = "none";
+      wrap.style.cursor = "default";
+      wrap.style.pointerEvents = "none";
 
-    async function download() {
-      if (!state.sel || state.mode !== "selected") return;
-      try {
-        const blob = await cropBlob();
-        if (!blob) throw new Error("crop");
-        const dataUrlOut = await new Promise((resolve, reject) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(fr.result);
-          fr.onerror = reject;
-          fr.readAsDataURL(blob);
-        });
-        const res = await chrome.runtime.sendMessage({ type: "xvd-download-screenshot", dataUrl: dataUrlOut, uiLang: shotLang });
-        if (!res || !res.ok) throw new Error("download");
-        bar.style.display = "none";
-        showToast(st("downloadStarted"));
-        setTimeout(close, 700);
-      } catch {
-        showToast(st("downloadFail"));
-        setTimeout(() => (toast.style.display = "none"), 1500);
-      }
-    }
+      const blobPromise = cropBlob(sel).then((b) => {
+        if (!b) throw new Error("crop");
+        return b;
+      });
+      blobPromise.catch(() => {});
 
-    mkBtn(st("copy"), "primary", () => void copy());
-    mkBtn(st("download"), "", () => void download());
-    const cancelBtn = mkBtn("×", "", close);
-    cancelBtn.setAttribute("aria-label", st("cancel"));
-    cancelBtn.title = st("cancel");
-
-    wrap.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      if (e.target.closest && e.target.closest(".bar")) return;
-      e.preventDefault();
-      if (state.mode === "selected" && state.sel) {
-        const s = state.sel;
-        if (e.clientX >= s.x && e.clientX <= s.x + s.w && e.clientY >= s.y && e.clientY <= s.y + s.h) {
-          state.mode = "moving";
-          state.moveFrom = { x: e.clientX, y: e.clientY, sel: { ...s } };
-          bar.style.display = "none";
-          return;
+      // 在 mouseup 同一事件周期内立刻启动剪贴板写入，保持浏览器用户手势授权。
+      let copyTask = Promise.resolve(false);
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined") {
+        try {
+          copyTask = navigator.clipboard
+            .write([new ClipboardItem({ "image/png": blobPromise })])
+            .then(() => true)
+            .catch(() => false);
+        } catch {
+          copyTask = Promise.resolve(false);
         }
       }
+
+      const saveTask = (async () => {
+        try {
+          const blob = await blobPromise;
+          const dataUrlOut = await new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(fr.result);
+            fr.onerror = reject;
+            fr.readAsDataURL(blob);
+          });
+          const res = await chrome.runtime.sendMessage({ type: "xvd-download-screenshot", dataUrl: dataUrlOut, uiLang: shotLang });
+          return !!(res && res.ok);
+        } catch {
+          return false;
+        }
+      })();
+
+      const [copied, saved] = await Promise.all([copyTask, saveTask]);
+      if (saved && copied) {
+        showToast(st("savedBoth"), false);
+      } else if (saved) {
+        showToast(st("savedOnly"), false);
+      } else if (copied) {
+        showToast(st("copiedOnly"), false);
+      } else {
+        showToast(st("saveFail"), true);
+      }
+      setTimeout(close, saved || copied ? 900 : 1500);
+    }
+
+    wrap.addEventListener("mousedown", (e) => {
+      if (state.busy) return;
+      if (e.button === 2) {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.button !== 0) return;
+      e.preventDefault();
       state.mode = "dragging";
       state.startX = e.clientX;
       state.startY = e.clientY;
       state.sel = null;
-      bar.style.display = "none";
       hint.style.display = "none";
     });
 
+    wrap.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (!state.busy) close();
+    });
+
     wrap.addEventListener("mousemove", (e) => {
-      if (state.mode === "dragging") {
-        state.sel = normalizeSelection(state.startX, state.startY, e.clientX, e.clientY, window.innerWidth, window.innerHeight);
-        drawSelection();
-      } else if (state.mode === "moving" && state.moveFrom) {
-        const m = state.moveFrom;
-        const dx = e.clientX - m.x;
-        const dy = e.clientY - m.y;
-        const x = Math.max(0, Math.min(m.sel.x + dx, window.innerWidth - m.sel.w));
-        const y = Math.max(0, Math.min(m.sel.y + dy, window.innerHeight - m.sel.h));
-        state.sel = { x, y, w: m.sel.w, h: m.sel.h };
-        drawSelection();
-      }
+      if (state.mode !== "dragging") return;
+      state.sel = normalizeSelection(state.startX, state.startY, e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+      drawSelection();
     });
 
     const finish = () => {
-      if (state.mode === "dragging") {
-        if (!state.sel || state.sel.w < MIN_SIZE || state.sel.h < MIN_SIZE) {
-          reset();
-          return;
-        }
-        state.mode = "selected";
-        placeBar();
-      } else if (state.mode === "moving") {
-        state.mode = "selected";
-        placeBar();
+      if (state.mode !== "dragging") return;
+      const sel = state.sel;
+      if (!sel || sel.w < MIN_SIZE || sel.h < MIN_SIZE) {
+        reset();
+        return;
       }
+      void captureNow(sel);
     };
     wrap.addEventListener("mouseup", finish);
     window.addEventListener("mouseup", finish, true);
@@ -305,10 +285,6 @@
         e.preventDefault();
         e.stopPropagation();
         close();
-      } else if (e.key === "Enter" && state.mode === "selected") {
-        e.preventDefault();
-        e.stopPropagation();
-        void copy();
       }
     }
     window.addEventListener("keydown", onKey, true);

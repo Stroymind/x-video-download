@@ -1062,6 +1062,11 @@ async function handleDownloadPhoto(message) {
 
 // ---- 框选截图 ----
 
+const screenshotTabs = new Set();
+if (chrome.tabs && chrome.tabs.onRemoved && typeof chrome.tabs.onRemoved.addListener === "function") {
+  chrome.tabs.onRemoved.addListener((tabId) => screenshotTabs.delete(tabId));
+}
+
 function screenshotFail(uiLang) {
   return fail("screenshot", uiLang);
 }
@@ -1081,6 +1086,8 @@ async function startScreenshot(sender, message) {
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     if (!dataUrl) return screenshotFail(uiLang);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["screenshot.js"] });
+    screenshotTabs.add(tab.id);
+    while (screenshotTabs.size > 50) screenshotTabs.delete(screenshotTabs.values().next().value);
     await chrome.tabs.sendMessage(tab.id, { type: "xvd-screenshot-show", dataUrl, uiLang }).catch(() => null);
     return { ok: true };
   } catch (error) {
@@ -1094,12 +1101,13 @@ function screenshotFilename(date = new Date()) {
   return `screenshot_${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.png`;
 }
 
-async function handleDownloadScreenshot(message) {
+async function handleDownloadScreenshot(message, sender) {
   const uiLang = resolveUiLang(message);
   const dataUrl = typeof message.dataUrl === "string" ? message.dataUrl : "";
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 80 * 1024 * 1024) return fail("download", uiLang);
   const filename = screenshotFilename();
   const started = await safeDownload(dataUrl, filename, uiLang);
+  if (sender && sender.tab && sender.tab.id != null) screenshotTabs.delete(sender.tab.id);
   if (!started.ok) return started;
   return { ok: true, filename, message: uiLang === "en" ? `Saved ${filename}` : `已保存 ${filename}` };
 }
@@ -1211,7 +1219,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = type && Object.prototype.hasOwnProperty.call(HANDLERS, type) ? HANDLERS[type] : null;
   if (!handler) return;
   const uiLang = resolveUiLang(message);
-  if (!allowedSender(sender)) {
+  const allowedShotTab =
+    type === "xvd-download-screenshot" &&
+    sender &&
+    sender.id === chrome.runtime.id &&
+    sender.tab &&
+    screenshotTabs.has(sender.tab.id);
+  if (!allowedSender(sender) && !allowedShotTab) {
     sendResponse(fail("network", uiLang));
     return;
   }
