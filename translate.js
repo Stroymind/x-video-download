@@ -136,6 +136,13 @@
 
   function boot(doc, runtime) {
     const win = doc.defaultView;
+    const INSTANCE_ID = String(Date.now()) + "_" + Math.random().toString(36).slice(2, 8);
+    try {
+      if (doc.documentElement && doc.documentElement.dataset) doc.documentElement.dataset.xvdtActive = INSTANCE_ID;
+      for (const old of doc.querySelectorAll(".xvdt-root")) old.remove();
+    } catch {
+      /* ignore */
+    }
     const settings = { ...DEFAULTS };
     let settingsReady = false;
     let uiLang = "zh";
@@ -161,6 +168,9 @@
     let cacheSaveTimer = 0;
 
     function aliveRuntime() {
+      if (doc.documentElement && doc.documentElement.dataset && doc.documentElement.dataset.xvdtActive && doc.documentElement.dataset.xvdtActive !== INSTANCE_ID) {
+        return false;
+      }
       if (globalThis.__XVD_TEST) return true;
       try {
         return !!(chrome && chrome.runtime && chrome.runtime.id);
@@ -264,6 +274,13 @@
       let anchor = textEl;
       const parent = textEl.parentElement;
       if (parent && parent.children.length === 1 && !parent.matches("article")) anchor = parent;
+      // 清除紧邻 anchor 后方的旧实例或重复译文节点
+      let sib = anchor.nextElementSibling;
+      while (sib && sib.classList && sib.classList.contains("xvdt-root")) {
+        const next = sib.nextElementSibling;
+        if (sib !== root) sib.remove();
+        sib = next;
+      }
       if (anchor.nextSibling !== root) anchor.after(root);
     }
 
@@ -459,16 +476,16 @@
       let results = null;
       try {
         if (uniqueTexts.length === 1) {
-          const single = await runtime.sendMessage({ type: "xvd-translate", text: uniqueTexts[0], targetLang: lang });
+          const single = await runtime.sendMessage({ type: "xvd-translate", text: uniqueTexts[0], targetLang: lang, uiLang });
           results = [single];
         } else {
-          const res = await runtime.sendMessage({ type: "xvd-translate-batch", texts: uniqueTexts, targetLang: lang });
+          const res = await runtime.sendMessage({ type: "xvd-translate-batch", texts: uniqueTexts, targetLang: lang, uiLang });
           if (res && res.ok && Array.isArray(res.results) && res.results.length === uniqueTexts.length) {
             results = res.results;
           } else {
             // 兼容仅处理单条消息的环境
             results = await Promise.all(
-              uniqueTexts.map((text) => runtime.sendMessage({ type: "xvd-translate", text, targetLang: lang }).catch(() => ({ ok: false })))
+              uniqueTexts.map((text) => runtime.sendMessage({ type: "xvd-translate", text, targetLang: lang, uiLang }).catch(() => ({ ok: false })))
             );
           }
         }

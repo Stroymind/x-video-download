@@ -76,7 +76,7 @@
 
     const style = doc.createElement("style");
     style.textContent = `
-      .wrap{position:fixed;inset:0;cursor:crosshair;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft JhengHei","PingFang TC",sans-serif;}
+      .wrap{position:fixed;inset:0;cursor:crosshair;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;}
       .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;}
       .mask{position:absolute;inset:0;background:rgba(0,0,0,.45);pointer-events:none;}
       .sel{position:absolute;border:1.5px solid #1d9bf0;box-shadow:0 0 0 100000px rgba(0,0,0,.45);box-sizing:border-box;display:none;cursor:move;}
@@ -221,7 +221,7 @@
           fr.onerror = reject;
           fr.readAsDataURL(blob);
         });
-        const res = await chrome.runtime.sendMessage({ type: "xvd-download-screenshot", dataUrl: dataUrlOut });
+        const res = await chrome.runtime.sendMessage({ type: "xvd-download-screenshot", dataUrl: dataUrlOut, uiLang: shotLang });
         if (!res || !res.ok) throw new Error("download");
         bar.style.display = "none";
         showToast(st("downloadStarted"));
@@ -307,7 +307,8 @@
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.type !== "xvd-screenshot-show" || typeof message.dataUrl !== "string") return;
-    loadShotLang().then((lang) => {
+    const langPromise = message.uiLang === "en" || message.uiLang === "zh" ? Promise.resolve(message.uiLang) : loadShotLang();
+    langPromise.then((lang) => {
       try {
         show(message.dataUrl, lang);
         sendResponse({ ok: true });

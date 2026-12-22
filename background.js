@@ -48,30 +48,95 @@ function syndicationToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
 }
 
+let currentUiLang = "zh";
+function normalizeUiLang(lang) {
+  return lang === "en" ? "en" : "zh";
+}
+function resolveUiLang(message) {
+  if (message && (message.uiLang === "en" || message.uiLang === "zh")) return message.uiLang;
+  return currentUiLang;
+}
+function updateActionTitle(lang) {
+  try {
+    if (chrome.action && typeof chrome.action.setTitle === "function") {
+      chrome.action.setTitle({ title: lang === "en" ? "X Helper" : "X 助手" });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+(async () => {
+  try {
+    const area = (chrome.storage && (chrome.storage.sync || chrome.storage.local)) || null;
+    if (area) {
+      const saved = await area.get({ uiLang: "zh" });
+      if (saved && saved.uiLang) currentUiLang = normalizeUiLang(saved.uiLang);
+      updateActionTitle(currentUiLang);
+    }
+  } catch {
+    /* ignore */
+  }
+})();
+try {
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (changes.uiLang && (!areaName || areaName === "sync" || areaName === "local")) {
+        currentUiLang = normalizeUiLang(changes.uiLang.newValue);
+        updateActionTitle(currentUiLang);
+      }
+    });
+  }
+} catch {
+  /* ignore */
+}
+
 const MESSAGES = {
   "bad-id": "这条推文的编号不正确",
   missing: "找不到这条公开推文。它可能是非公开、已删除，或编号不对",
-  http: "读不到这条公开推文。请稍后再试",
+  http: "无法读取这条公开推文，请稍后再试",
   parse: "X 返回的数据无法读取",
   "no-quote": "找不到引用推文的视频",
   "no-video": "这条推文没有可下载的公开视频",
-  "no-mp4": "这支视频没有可直接保存的 MP4",
+  "no-mp4": "这个视频没有可直接保存的 MP4",
   "bad-index": "找不到这个视频",
   network: "连接失败，请稍后再试",
   download: "浏览器无法开始下载",
-  empty: "读不到这条推文的数据",
+  empty: "无法读取这条推文的数据",
   "bad-url": "这个清晰度不属于这条推文，请重新打开菜单",
-  restricted: "此推文为锁推或受年龄限制，无法通过公开界面读取视频",
-  "hls-only": "这支视频只提供 HLS 流（没有可直接保存的 MP4），当前无法下载",
+  restricted: "此推文为锁推或受年龄限制，无法通过公开接口读取视频",
+  "hls-only": "这个视频只提供 HLS 流（没有可直接保存的 MP4），暂不支持下载",
   "external-or-article": "这条推文的视频是外部嵌入或 X 文章内的视频，无法直接下载",
   "photo-url": "这个图片网址不是 X 的推文图片",
   "photo-fetch": "读取原图失败，请稍后再试",
   "photo-large": "这张原图太大，无法复制，请改用「下载图片」",
-  screenshot: "无法截图：这个页面不允许扩展程序截图（例如 chrome:// 或 Chrome 线上应用程序商店）",
+  screenshot: "无法截图：这个页面不允许扩展程序截图（例如 chrome:// 或 Chrome 应用商店）",
 };
 
-function fail(error) {
-  return { ok: false, error, message: MESSAGES[error] || MESSAGES.network };
+const MESSAGES_EN = {
+  "bad-id": "Invalid post ID",
+  missing: "Couldn't find this public post. It may be private, deleted, or invalid",
+  http: "Couldn't load this public post. Please try again later",
+  parse: "Couldn't read the response from X",
+  "no-quote": "Couldn't find the quoted post's video",
+  "no-video": "No downloadable public video in this post",
+  "no-mp4": "This video has no direct MP4 stream to save",
+  "bad-index": "Couldn't find that video",
+  network: "Network error, please try again later",
+  download: "Browser couldn't start the download",
+  empty: "Couldn't read this post's data",
+  "bad-url": "That quality doesn't match this post, please reopen the menu",
+  restricted: "This post is protected or age-restricted and can't be accessed publicly",
+  "hls-only": "This video is HLS-only (no direct MP4) and can't be downloaded yet",
+  "external-or-article": "Embedded external or X Article videos can't be downloaded directly",
+  "photo-url": "Not a valid X post image URL",
+  "photo-fetch": "Failed to fetch the original image, please try again",
+  "photo-large": "This image is too large to copy, try \"Download images\" instead",
+  screenshot: "Can't capture this page (restricted browser page like chrome:// or Web Store)",
+};
+
+function fail(error, uiLang) {
+  const table = normalizeUiLang(uiLang || currentUiLang) === "en" ? MESSAGES_EN : MESSAGES;
+  return { ok: false, error, message: table[error] || table.network };
 }
 
 function allowedSender(sender) {
@@ -221,17 +286,18 @@ async function choose(tweetId, message) {
 }
 
 async function handleDownload(message) {
+  const uiLang = resolveUiLang(message);
   const tweetId = String(message.tweetId || "");
   const mediaIndex = Number(message.mediaIndex);
-  if (!Number.isInteger(mediaIndex) || mediaIndex < 0 || mediaIndex > 9) return fail("bad-index");
+  if (!Number.isInteger(mediaIndex) || mediaIndex < 0 || mediaIndex > 9) return fail("bad-index", uiLang);
 
   let picked;
   try {
     picked = await choose(tweetId, { ...message, mediaIndex });
   } catch (error) {
-    return fail(error.code || "network");
+    return fail(error.code || "network", uiLang);
   }
-  if (!picked.ok) return fail(picked.error || "no-video");
+  if (!picked.ok) return fail(picked.error || "no-video", uiLang);
 
   try {
     const downloadId = await chrome.downloads.download({
@@ -240,7 +306,7 @@ async function handleDownload(message) {
       saveAs: false,
       conflictAction: "uniquify",
     });
-    if (!downloadId && downloadId !== 0) return fail("download");
+    if (!downloadId && downloadId !== 0) return fail("download", uiLang);
     return {
       ok: true,
       filename: picked.filename,
@@ -249,15 +315,15 @@ async function handleDownload(message) {
       height: picked.height,
       bitrate: picked.bitrate,
       downloadId,
-      message: `已开始下载 ${picked.filename}`,
+      message: uiLang === "en" ? `Downloading ${picked.filename}` : `已开始下载 ${picked.filename}`,
     };
   } catch (error) {
-    console.error("X 视频下载：无法开始下载", error);
-    return fail("download");
+    console.error("X Helper download failed", error);
+    return fail("download", uiLang);
   }
 }
 
-async function safeDownload(url, filename) {
+async function safeDownload(url, filename, uiLang) {
   try {
     const downloadId = await chrome.downloads.download({
       url,
@@ -265,29 +331,31 @@ async function safeDownload(url, filename) {
       saveAs: false,
       conflictAction: "uniquify",
     });
-    if (!downloadId && downloadId !== 0) return fail("download");
+    if (!downloadId && downloadId !== 0) return fail("download", uiLang);
     return { ok: true, downloadId };
   } catch (error) {
-    console.error("X 视频下载：无法开始下载", error);
-    return fail("download");
+    console.error("X Helper download failed", error);
+    return fail("download", uiLang);
   }
 }
 
 // 列出推文所有视频的所有清晰度。引用推文只有编号时，再读一次引用推文。
 async function listForTweet(tweetId, message) {
+  const uiLang = resolveUiLang(message);
   const data = await loadTweet(tweetId, message.screenName);
-  const options = { fallbackScreenName: message.screenName, fallbackTweetId: tweetId };
+  const options = { fallbackScreenName: message.screenName, fallbackTweetId: tweetId, uiLang };
   let listed = listVariants(data, options);
   if (!listed.ok && listed.error === "fetch-quote" && listed.quoteId) {
     const quoted = await loadTweet(listed.quoteId);
-    const inner = listVariants(quoted, { fallbackTweetId: listed.quoteId });
+    const inner = listVariants(quoted, { fallbackTweetId: listed.quoteId, uiLang });
     if (!inner.ok) return inner;
+    const prefix = uiLang === "en" ? "Quoted post · " : "引用推文 · ";
     listed = {
       ok: true,
       videos: inner.videos.map((video) => ({
         ...video,
         quoted: true,
-        title: video.title.startsWith("引用推文") ? video.title : `引用推文 · ${video.title}`,
+        title: video.title.startsWith(prefix) ? video.title : `${prefix}${video.title}`,
       })),
     };
   }
@@ -295,6 +363,7 @@ async function listForTweet(tweetId, message) {
 }
 
 async function handleVariants(message) {
+  const uiLang = resolveUiLang(message);
   const tweetId = String(message.tweetId || "");
   let data = null;
   let listed;
@@ -303,7 +372,7 @@ async function handleVariants(message) {
     listed = await listForTweet(tweetId, message);
   } catch (error) {
     const code = error.code || "network";
-    return fail(code === "missing" ? "restricted" : code);
+    return fail(code === "missing" ? "restricted" : code, uiLang);
   }
   let photos = [];
   try {
@@ -313,27 +382,28 @@ async function handleVariants(message) {
   }
   if (!listed.ok) {
     const reason = describeVideoFailure(data, listed.error || "no-video");
-    return { ...fail(reason), photos };
+    return { ...fail(reason, uiLang), photos };
   }
   return { ok: true, videos: listed.videos, photos };
 }
 
 // 下载用户在清晰度列表里选的那一个。网址必须是这条推文列出的其中一个 MP4。
 async function handleVariantDownload(message) {
+  const uiLang = resolveUiLang(message);
   const tweetId = String(message.tweetId || "");
   const url = typeof message.url === "string" ? message.url : "";
-  if (!url) return fail("bad-url");
+  if (!url) return fail("bad-url", uiLang);
   let listed;
   try {
     listed = await listForTweet(tweetId, message);
   } catch (error) {
-    return fail(error.code || "network");
+    return fail(error.code || "network", uiLang);
   }
-  if (!listed.ok) return fail(listed.error || "no-video");
+  if (!listed.ok) return fail(listed.error || "no-video", uiLang);
   const option = findVariant(listed, url);
-  if (!option) return fail("bad-url");
+  if (!option) return fail("bad-url", uiLang);
 
-  const started = await safeDownload(option.url, option.filename);
+  const started = await safeDownload(option.url, option.filename, uiLang);
   if (!started.ok) return started;
   return {
     ok: true,
@@ -344,7 +414,7 @@ async function handleVariantDownload(message) {
     height: option.height,
     bitrate: option.bitrate,
     quality: option.quality,
-    message: `已开始下载 ${option.filename}`,
+    message: uiLang === "en" ? `Downloading ${option.filename}` : `已开始下载 ${option.filename}`,
   };
 }
 
@@ -360,9 +430,16 @@ const TRANSLATE_ERRORS = {
   blocked: "翻译服务暂时无法使用，请稍后再试",
   parse: "翻译结果无法读取",
 };
+const TRANSLATE_ERRORS_EN = {
+  empty: "No text to translate",
+  network: "Translation service connection failed, please try again",
+  blocked: "Translation service temporarily unavailable, please try again",
+  parse: "Couldn't read translation result",
+};
 
-function translateFail(error) {
-  return { ok: false, error, message: TRANSLATE_ERRORS[error] || TRANSLATE_ERRORS.network };
+function translateFail(error, uiLang) {
+  const table = normalizeUiLang(uiLang || currentUiLang) === "en" ? TRANSLATE_ERRORS_EN : TRANSLATE_ERRORS;
+  return { ok: false, error, message: table[error] || table.network };
 }
 
 function normalizeLang(lang) {
@@ -406,7 +483,7 @@ async function fetchJson(url) {
   }
 }
 
-async function translateText(text, targetLang) {
+async function translateText(text, targetLang, uiLang) {
   const tl = normalizeLang(targetLang);
   const key = tl + "\u0000" + text;
   const hit = translateCache.get(key);
@@ -442,7 +519,7 @@ async function translateText(text, targetLang) {
       /* 下面报告错误 */
     }
   }
-  if (!result) return translateFail(sawResponse ? "parse" : "blocked");
+  if (!result) return translateFail(sawResponse ? "parse" : "blocked", uiLang);
   translateCache.set(key, result);
   while (translateCache.size > TRANSLATE_CACHE_MAX) {
     translateCache.delete(translateCache.keys().next().value);
@@ -451,12 +528,13 @@ async function translateText(text, targetLang) {
 }
 
 async function handleTranslate(message) {
+  const uiLang = resolveUiLang(message);
   const text = typeof message.text === "string" ? message.text.trim() : "";
-  if (!text) return translateFail("empty");
+  if (!text) return translateFail("empty", uiLang);
   try {
-    return await translateText(text.slice(0, 5000), message.targetLang);
+    return await translateText(text.slice(0, 5000), message.targetLang, uiLang);
   } catch {
-    return translateFail("network");
+    return translateFail("network", uiLang);
   }
 }
 
@@ -539,16 +617,17 @@ async function translateMany(texts, targetLang) {
 }
 
 async function handleTranslateBatch(message) {
+  const uiLang = resolveUiLang(message);
   const texts = Array.isArray(message.texts) ? message.texts.slice(0, 50).map((t) => String(t || "").slice(0, 5000)) : [];
-  if (!texts.length) return translateFail("empty");
+  if (!texts.length) return translateFail("empty", uiLang);
   try {
     const out = await translateMany(texts, message.targetLang);
     return {
       ok: true,
-      results: out.map((r) => (r ? { ok: true, translatedText: r.translatedText, detectedLang: r.detectedLang } : translateFail("blocked"))),
+      results: out.map((r) => (r ? { ok: true, translatedText: r.translatedText, detectedLang: r.detectedLang } : translateFail("blocked", uiLang))),
     };
   } catch {
-    return translateFail("network");
+    return translateFail("network", uiLang);
   }
 }
 
@@ -562,18 +641,18 @@ const ASR_PRESETS = {
   openai: { base: "https://api.openai.com/v1", model: "whisper-1" },
 };
 const SUB_ERRORS = {
-  "no-key": "这支视频没有字幕轨。请在扩展弹窗「双语字幕」里填入语音识别 API Key（Groq 可免费申请）",
-  "no-video": "找不到这支视频的音轨",
-  "no-speech": "这支视频没有可识别的语音",
-  "too-long": "视频超过 60 分钟，暂不生成字幕",
-  "asr-auth": "语音识别 API Key 无效，请在扩展弹窗里重新填写",
+  "no-key": "这个视频没有自带字幕轨。请在扩展弹窗「无字幕语音识别」中填入 API Key（Groq 可免费申请）",
+  "no-video": "找不到这个视频的音轨",
+  "no-speech": "这个视频没有可识别的语音",
+  "too-long": "视频超过 60 分钟，暂不支持生成字幕",
+  "asr-auth": "语音识别 API Key 无效，请在扩展弹窗中重新填写",
   "asr-rate": "语音识别请求太频繁，请稍后再试",
   "asr-fail": "语音识别失败，请稍后再试",
-  "asr-perm": "请在扩展弹窗里重新保存语音识别设置并允许访问该接口地址",
+  "asr-perm": "请在扩展弹窗中重新保存语音识别设置并允许访问该接口地址",
   network: "连接失败，请稍后再试",
 };
 const SUB_ERRORS_EN = {
-  "no-key": "This video has no caption track. Add a speech-to-text API key under \"Bilingual subtitles\" in the extension popup (Groq is free)",
+  "no-key": "This video has no caption track. Add an API key under \"Speech-to-text (ASR)\" in the popup (Groq is free)",
   "no-video": "Couldn't find this video's audio",
   "no-speech": "No speech detected in this video",
   "too-long": "Videos over 60 minutes aren't supported yet",
@@ -585,7 +664,7 @@ const SUB_ERRORS_EN = {
 };
 
 function subFail(error, uiLang) {
-  const table = uiLang === "en" ? SUB_ERRORS_EN : SUB_ERRORS;
+  const table = normalizeUiLang(uiLang || currentUiLang) === "en" ? SUB_ERRORS_EN : SUB_ERRORS;
   return { ok: false, error, message: table[error] || table.network };
 }
 
@@ -841,8 +920,8 @@ async function handleClearSubtitleCache() {
 
 const PHOTO_MAX_BYTES = 25 * 1024 * 1024;
 
-function photoFail(error) {
-  return { ok: false, error, message: MESSAGES[error] || MESSAGES.network };
+function photoFail(error, uiLang) {
+  return fail(error, uiLang);
 }
 
 function sanitizePathPart(s) {
@@ -878,8 +957,9 @@ function bytesToBase64(bytes) {
 }
 
 async function handleFetchPhoto(message) {
+  const uiLang = resolveUiLang(message);
   const norm = normalizePhotoUrl(typeof message.url === "string" ? message.url : "");
-  if (!norm) return photoFail("photo-url");
+  if (!norm) return photoFail("photo-url", uiLang);
   let response;
   try {
     response = await fetch(norm.url, {
@@ -889,13 +969,13 @@ async function handleFetchPhoto(message) {
       signal: AbortSignal.timeout(20000),
     });
   } catch {
-    return photoFail("network");
+    return photoFail("network", uiLang);
   }
-  if (!response.ok) return photoFail("photo-fetch");
+  if (!response.ok) return photoFail("photo-fetch", uiLang);
   const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!type.startsWith("image/")) return photoFail("photo-fetch");
+  if (!type.startsWith("image/")) return photoFail("photo-fetch", uiLang);
   const buffer = await response.arrayBuffer();
-  if (buffer.byteLength > PHOTO_MAX_BYTES) return photoFail("photo-large");
+  if (buffer.byteLength > PHOTO_MAX_BYTES) return photoFail("photo-large", uiLang);
   return {
     ok: true,
     url: norm.url,
@@ -905,14 +985,14 @@ async function handleFetchPhoto(message) {
 }
 
 async function handleDownloadPhoto(message) {
+  const uiLang = resolveUiLang(message);
   const list = Array.isArray(message.photos) ? message.photos : [{ url: message.url, filename: message.filename, index: message.index }];
-  if (!list.length || list.length > 40) return photoFail("photo-url");
+  if (!list.length || list.length > 40) return photoFail("photo-url", uiLang);
   const useFolder = list.length >= 2 && message.folder !== false;
-  const uiLang = message.uiLang === "en" ? "en" : "zh";
   const items = [];
   for (const item of list) {
     const norm = normalizePhotoUrl(typeof item?.url === "string" ? item.url : "");
-    if (!norm) return photoFail("photo-url");
+    if (!norm) return photoFail("photo-url", uiLang);
     items.push({
       norm,
       filename: photoDownloadName({ ...message, filename: item.filename }, norm, item.index, { folder: useFolder, uiLang }),
@@ -926,7 +1006,7 @@ async function handleDownloadPhoto(message) {
     while (next < items.length) {
       const i = next++;
       const item = items[i];
-      const started = await safeDownload(item.norm.url, item.filename);
+      const started = await safeDownload(item.norm.url, item.filename, uiLang);
       outcomes[i] = { started, filename: item.filename };
     }
   }
@@ -940,20 +1020,28 @@ async function handleDownloadPhoto(message) {
     }
     filenames.push(o.filename);
   }
-  if (!filenames.length) return anyFail ? photoFail("network") : photoFail("photo-url");
+  if (!filenames.length) return anyFail ? photoFail("network", uiLang) : photoFail("photo-url", uiLang);
+  const msg =
+    uiLang === "en"
+      ? filenames.length > 1
+        ? `Downloading ${filenames.length} images${anyFail ? " (some failed)" : ""}`
+        : "Downloading original image"
+      : filenames.length > 1
+        ? "已开始下载 " + filenames.length + " 张原图" + (anyFail ? "，其余失败" : "")
+        : "已开始下载原图";
   return {
     ok: true,
     filenames,
     folder: useFolder,
     partial: anyFail,
-    message: filenames.length > 1 ? "已开始下载 " + filenames.length + " 张原图" + (anyFail ? "，其余失败" : "") : "已开始下载原图",
+    message: msg,
   };
 }
 
 // ---- 框选截图 ----
 
-function screenshotFail() {
-  return { ok: false, error: "screenshot", message: MESSAGES.screenshot };
+function screenshotFail(uiLang) {
+  return fail("screenshot", uiLang);
 }
 
 async function activeTabForScreenshot(sender) {
@@ -963,18 +1051,19 @@ async function activeTabForScreenshot(sender) {
   return tabs && tabs[0] ? tabs[0] : null;
 }
 
-async function startScreenshot(sender) {
+async function startScreenshot(sender, message) {
+  const uiLang = resolveUiLang(message);
   try {
     const tab = await activeTabForScreenshot(sender);
-    if (!tab || tab.id == null) return screenshotFail();
+    if (!tab || tab.id == null) return screenshotFail(uiLang);
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    if (!dataUrl) return screenshotFail();
+    if (!dataUrl) return screenshotFail(uiLang);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["screenshot.js"] });
-    await chrome.tabs.sendMessage(tab.id, { type: "xvd-screenshot-show", dataUrl }).catch(() => null);
+    await chrome.tabs.sendMessage(tab.id, { type: "xvd-screenshot-show", dataUrl, uiLang }).catch(() => null);
     return { ok: true };
   } catch (error) {
-    console.warn("框选截图：无法开始", error);
-    return screenshotFail();
+    console.warn("X Helper screenshot failed", error);
+    return screenshotFail(uiLang);
   }
 }
 
@@ -984,12 +1073,13 @@ function screenshotFilename(date = new Date()) {
 }
 
 async function handleDownloadScreenshot(message) {
+  const uiLang = resolveUiLang(message);
   const dataUrl = typeof message.dataUrl === "string" ? message.dataUrl : "";
-  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 80 * 1024 * 1024) return fail("download");
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 80 * 1024 * 1024) return fail("download", uiLang);
   const filename = screenshotFilename();
-  const started = await safeDownload(dataUrl, filename);
+  const started = await safeDownload(dataUrl, filename, uiLang);
   if (!started.ok) return started;
-  return { ok: true, filename, message: `已保存 ${filename}` };
+  return { ok: true, filename, message: uiLang === "en" ? `Saved ${filename}` : `已保存 ${filename}` };
 }
 
 if (chrome.commands && chrome.commands.onCommand) {
@@ -1089,7 +1179,7 @@ const HANDLERS = {
   },
   "xvd-fetch-photo": handleFetchPhoto,
   "xvd-download-photo": handleDownloadPhoto,
-  "xvd-start-screenshot": (message, sender) => startScreenshot(sender),
+  "xvd-start-screenshot": (message, sender) => startScreenshot(sender, message),
   "xvd-download-screenshot": handleDownloadScreenshot,
   "fetch-full-post": handleFetchFullPost,
 };
@@ -1097,10 +1187,11 @@ const HANDLERS = {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = message && typeof message.type === "string" ? HANDLERS[message.type] : null;
   if (!handler) return;
+  const uiLang = resolveUiLang(message);
   if (!allowedSender(sender)) {
-    sendResponse(fail("network"));
+    sendResponse(fail("network", uiLang));
     return;
   }
-  handler(message, sender).then(sendResponse, () => sendResponse(fail("network")));
+  handler(message, sender).then(sendResponse, () => sendResponse(fail("network", uiLang)));
   return true;
 });

@@ -156,6 +156,13 @@
 
   function boot(doc, runtime) {
     const win = doc.defaultView;
+    const INSTANCE_ID = String(Date.now()) + "_" + Math.random().toString(36).slice(2, 8);
+    try {
+      if (doc.documentElement && doc.documentElement.dataset) doc.documentElement.dataset.xvdSubsActive = INSTANCE_ID;
+      for (const old of doc.querySelectorAll(".xvd-sub-stage, .xvd-sub-btn")) old.remove();
+    } catch {
+      /* ignore */
+    }
     const settings = { ...DEFAULTS };
     let uiLang = "zh";
     let asrReady = false;
@@ -183,6 +190,9 @@
     }
 
     function aliveRuntime() {
+      if (doc.documentElement && doc.documentElement.dataset && doc.documentElement.dataset.xvdSubsActive && doc.documentElement.dataset.xvdSubsActive !== INSTANCE_ID) {
+        return false;
+      }
       if (globalThis.__XVD_TEST) return true;
       try {
         return !!(chrome && chrome.runtime && chrome.runtime.id);
@@ -261,7 +271,7 @@
       const dsts = new Array(rawCues.length).fill("");
       for (let i = 0; i < rawCues.length; i += 45) {
         const slice = rawCues.slice(i, i + 45).map((c) => c.text);
-        const res = await runtime.sendMessage({ type: "xvd-translate-batch", texts: slice, targetLang: tl }).catch(() => null);
+        const res = await runtime.sendMessage({ type: "xvd-translate-batch", texts: slice, targetLang: tl, uiLang: currentUiLang() }).catch(() => null);
         if (res && res.ok && Array.isArray(res.results)) {
           res.results.forEach((r, idx) => {
             if (r && r.ok && r.translatedText) dsts[i + idx] = r.translatedText.trim();
@@ -486,8 +496,15 @@
         }
       }
 
-      // 防止热重载后残留重复节点
-      for (const old of host.querySelectorAll(":scope > .xvd-sub-stage, :scope > .xvd-sub-btn")) old.remove();
+      // 防止热重载或嵌套容器切换后残留重复节点（保留其他仍在跟踪的引用视频节点）
+      const activeOwn = new Set();
+      for (const s of tracked.values()) {
+        if (s.stage) activeOwn.add(s.stage);
+        if (s.btn) activeOwn.add(s.btn);
+      }
+      for (const old of host.querySelectorAll(".xvd-sub-stage, .xvd-sub-btn")) {
+        if (!activeOwn.has(old)) old.remove();
+      }
 
       const stage = doc.createElement("div");
       stage.className = "xvd-sub-stage notranslate";

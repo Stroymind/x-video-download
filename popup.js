@@ -15,6 +15,9 @@ const STRINGS = {
     screenshot: "框选截图",
     auto: "自动双语翻译",
     lang: "译文语言",
+    optZhCn: "简体中文",
+    optZhTw: "繁体中文",
+    optEn: "英语",
     subAuto: "视频双语字幕",
     asrSummary: "无字幕语音识别",
     badgeReady: "已就绪",
@@ -43,6 +46,9 @@ const STRINGS = {
     screenshot: "Area Screenshot",
     auto: "Auto-translate",
     lang: "Target language",
+    optZhCn: "Simplified Chinese",
+    optZhTw: "Traditional Chinese",
+    optEn: "English",
     subAuto: "Video bilingual subtitles",
     asrSummary: "Speech-to-text (ASR)",
     badgeReady: "Ready",
@@ -110,6 +116,9 @@ function applyUiLang(lang) {
   document.getElementById("screenshotLabel").textContent = s.screenshot;
   document.getElementById("autoLabel").textContent = s.auto;
   document.getElementById("langLabel").textContent = s.lang;
+  document.getElementById("optZhCn").textContent = s.optZhCn;
+  document.getElementById("optZhTw").textContent = s.optZhTw;
+  document.getElementById("optEn").textContent = s.optEn;
   document.getElementById("subAutoLabel").textContent = s.subAuto;
   document.getElementById("asrSummaryLabel").textContent = s.asrSummary;
   document.getElementById("asrProviderLabel").textContent = s.asrProvider;
@@ -261,7 +270,7 @@ document.addEventListener("DOMContentLoaded", () => {
       msg.textContent = text;
     };
     try {
-      const res = await chrome.runtime.sendMessage({ type: "xvd-start-screenshot" });
+      const res = await chrome.runtime.sendMessage({ type: "xvd-start-screenshot", uiLang });
       if (res && res.ok) {
         window.close();
         return;

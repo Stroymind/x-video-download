@@ -938,8 +938,11 @@
         const inner = mdBlocks(b.blocks, opt);
         parts.push(inner.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "quoteTweet") {
+        const en = opt && opt.uiLang === "en";
+        const label = en ? "Quoted post" : "引用推文";
+        const sep = en ? ": " : "：";
         const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
-        const lines = ["**引用推文" + (head ? "：" + escapeMdText(head) : "") + "**" + (b.url ? " · <" + b.url + ">" : ""), ""];
+        const lines = ["**" + label + (head ? sep + escapeMdText(head) : "") + "**" + (b.url ? " · <" + b.url + ">" : ""), ""];
         lines.push(mdBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt));
         parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "list") {
@@ -969,8 +972,17 @@
     return '"' + String(s == null ? "" : s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
   }
 
-  const TRUNC_NOTE = "（注意：这条长推文在页面上是折叠的，以上只包含当前显示的部分文字。）";
-  const PARTIAL_NOTE = "（注意：这里只获取 X 文章的预览，没有完整正文。请打开文章页再复制或导出。）";
+  const TRUNC_NOTE = {
+    zh: "（注意：这条长推文在页面上是折叠的，以上只包含当前显示的部分文字。）",
+    en: "(Note: This long post is collapsed on the page; only the currently visible text is included above.)",
+  };
+  const PARTIAL_NOTE = {
+    zh: "（注意：这里只获取了 X 文章的预览，没有完整正文。请打开文章页再复制或导出。）",
+    en: "(Note: Only the preview of this X Article was captured. Open the article page to copy or export the full text.)",
+  };
+  function noteOf(map, opt) {
+    return opt && opt.uiLang === "en" ? map.en : map.zh;
+  }
 
   function renderMarkdown(post, opt = {}) {
     const out = [];
@@ -995,8 +1007,8 @@
     }
     const body = mdBlocks(post.blocks, opt);
     if (body) out.push(body);
-    if (post.truncated) out.push("> " + TRUNC_NOTE);
-    if (post.partialArticle) out.push("> " + PARTIAL_NOTE);
+    if (post.truncated) out.push("> " + noteOf(TRUNC_NOTE, opt));
+    if (post.partialArticle) out.push("> " + noteOf(PARTIAL_NOTE, opt));
     return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
   }
 
@@ -1024,14 +1036,14 @@
     return s;
   }
 
-  function plainList(list, depth = 0) {
+  function plainList(list, opt, depth = 0) {
     const pad = "  ".repeat(depth);
     const lines = [];
     list.items.forEach((item, i) => {
       const marker = list.ordered ? (list.start || 1) + i + ". " : "• ";
       const indent = pad + " ".repeat(marker.length);
       const body = item
-        .map((b) => (b.t === "list" ? plainList(b, depth + 1) : plainBlocks([b])))
+        .map((b) => (b.t === "list" ? plainList(b, opt, depth + 1) : plainBlocks([b], opt)))
         .filter(Boolean)
         .join("\n");
       const bodyLines = body.split("\n");
@@ -1041,7 +1053,8 @@
     return lines.join("\n");
   }
 
-  function plainBlocks(blocks) {
+  function plainBlocks(blocks, opt) {
+    const en = opt && opt.uiLang === "en";
     const parts = [];
     for (const b of blocks || []) {
       if (b.t === "p") {
@@ -1053,26 +1066,28 @@
       } else if (b.t === "hr") {
         parts.push("────────");
       } else if (b.t === "img") {
-        if (b.img && b.img.url) parts.push("[图片] " + b.img.url);
+        if (b.img && b.img.url) parts.push((en ? "[Image] " : "[图片] ") + b.img.url);
       } else if (b.t === "code") {
         parts.push(b.v);
       } else if (b.t === "quote") {
-        const inner = plainBlocks(b.blocks);
+        const inner = plainBlocks(b.blocks, opt);
         if (inner) parts.push(inner.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "quoteTweet") {
+        const label = en ? "Quoted post" : "引用推文";
+        const sep = en ? ": " : "：";
         const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
-        const lines = ["引用推文" + (head ? "：" + head : "") + (b.url ? " · " + b.url : "")];
-        const inner = plainBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)));
+        const lines = [label + (head ? sep + head : "") + (b.url ? " · " + b.url : "")];
+        const inner = plainBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt);
         if (inner) lines.push(inner);
         parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
       } else if (b.t === "list") {
-        parts.push(plainList(b));
+        parts.push(plainList(b, opt));
       }
     }
     return parts.filter(Boolean).join("\n\n");
   }
 
-  function renderPlainText(post) {
+  function renderPlainText(post, opt = {}) {
     const out = [];
     if (post.title) out.push(post.title);
     const meta = [];
@@ -1081,10 +1096,10 @@
     if (post.date) meta.push(post.date);
     if (post.url) meta.push(post.url);
     if (meta.length) out.push(meta.join(" · "));
-    const body = plainBlocks(post.blocks);
+    const body = plainBlocks(post.blocks, opt);
     if (body) out.push(body);
-    if (post.truncated) out.push(TRUNC_NOTE);
-    if (post.partialArticle) out.push(PARTIAL_NOTE);
+    if (post.truncated) out.push(noteOf(TRUNC_NOTE, opt));
+    if (post.partialArticle) out.push(noteOf(PARTIAL_NOTE, opt));
     return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
   }
 
@@ -1115,9 +1130,12 @@
       else if (b.t === "code") out.push("<pre><code" + (b.lang ? ' class="language-' + escapeHtml(b.lang) + '"' : "") + ">" + escapeHtml(b.v) + "</code></pre>");
       else if (b.t === "quote") out.push("<blockquote>" + htmlBlocks(b.blocks, opt) + "</blockquote>");
       else if (b.t === "quoteTweet") {
+        const en = opt && opt.uiLang === "en";
+        const label = en ? "Quoted post" : "引用推文";
+        const sep = en ? ": " : "：";
         const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).map(escapeHtml).join(" ");
         out.push(
-          "<blockquote><p><strong>引用推文" + (head ? "：" + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
+          "<blockquote><p><strong>" + label + (head ? sep + head : "") + "</strong>" + (b.url ? ' · <a href="' + escapeHtml(b.url) + '">' + escapeHtml(b.url) + "</a>" : "") + "</p>" + htmlBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)), opt) + "</blockquote>"
         );
       } else if (b.t === "list") {
         const tag = b.ordered ? "ol" : "ul";
@@ -1143,8 +1161,8 @@
     if (post.url) meta.push('<a href="' + escapeHtml(post.url) + '">' + escapeHtml(post.url) + "</a>");
     if (meta.length) out.push("<p>" + meta.join(" · ") + "</p>");
     out.push(htmlBlocks(post.blocks, opt));
-    if (post.truncated) out.push("<p><em>" + TRUNC_NOTE + "</em></p>");
-    if (post.partialArticle) out.push("<p><em>" + PARTIAL_NOTE + "</em></p>");
+    if (post.truncated) out.push("<p><em>" + escapeHtml(noteOf(TRUNC_NOTE, opt)) + "</em></p>");
+    if (post.partialArticle) out.push("<p><em>" + escapeHtml(noteOf(PARTIAL_NOTE, opt)) + "</em></p>");
     out.push("</article><!--EndFragment-->");
     return out.filter(Boolean).join("\n");
   }
