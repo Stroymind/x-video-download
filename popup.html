@@ -39,7 +39,53 @@
       </div>
     </section>
 
-    <p class="foot" id="foot">在 X 推文「分享」菜单中使用下载与导出</p>
+    <section class="card card-gap">
+      <div class="row">
+        <label for="autoSubtitles" id="subAutoLabel">视频双语字幕</label>
+        <span class="switch">
+          <input type="checkbox" id="autoSubtitles" role="switch" checked />
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </div>
+      <details class="asr-details" id="asrDetails">
+        <summary class="row asr-summary">
+          <span id="asrSummaryLabel">无字幕语音识别</span>
+          <span class="asr-meta">
+            <span class="asr-badge" id="asrBadge">仅自带字幕</span>
+            <span class="asr-chev" aria-hidden="true">›</span>
+          </span>
+        </summary>
+        <div class="asr-body">
+          <div class="field">
+            <label for="asrProvider" id="asrProviderLabel">识别服务</label>
+            <select id="asrProvider">
+              <option value="groq" id="optGroq">Groq（免费极速）</option>
+              <option value="openai">OpenAI Whisper</option>
+              <option value="custom" id="optCustom">自定义 / 本地 Whisper</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="asrKey" id="asrKeyLabel">API Key</label>
+            <input type="password" id="asrKey" autocomplete="off" spellcheck="false" placeholder="gsk_..." />
+          </div>
+          <div class="field" id="asrBaseRow" hidden>
+            <label for="asrBase" id="asrBaseLabel">接口地址</label>
+            <input type="url" id="asrBase" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8080/v1" />
+          </div>
+          <div class="field" id="asrModelRow" hidden>
+            <label for="asrModel" id="asrModelLabel">模型名称</label>
+            <input type="text" id="asrModel" autocomplete="off" spellcheck="false" placeholder="whisper-1" />
+          </div>
+          <div class="asr-actions">
+            <span class="asr-hint" id="asrHint">自带字幕免配置；无字幕推荐免费 Groq Key</span>
+            <button type="button" class="save-btn" id="asrSaveBtn">保存</button>
+          </div>
+          <p class="asr-msg" id="asrMsg" hidden></p>
+        </div>
+      </details>
+    </section>
+
+    <p class="foot" id="foot">在 X 推文「分享」菜单中使用下载、字幕与导出</p>
     <script src="popup.js"></script>
   </body>
 </html>

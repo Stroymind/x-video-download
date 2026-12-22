@@ -85,7 +85,12 @@
   }
 
   function escapeMdText(s) {
-    return String(s).replace(/([\\`*_\[\]])/g, "\\$1").replace(/~~/g, "\\~\\~");
+    // v1.4.5：不再给词内/账号名里的下划线（如 @foo_bar、snake_case）乱加反斜杠，仅转义会触发语法冲突的符号。
+    return String(s)
+      .replace(/([\\`*\[\]])/g, "\\$1")
+      .replace(/(^|[^\p{L}\p{N}])_(?=[^\s])/gu, "$1\\_")
+      .replace(/(?<=[^\s])_(?=[^\p{L}\p{N}]|$)/gu, "\\_")
+      .replace(/~~/g, "\\~\\~");
   }
 
   function escapeMdUrl(url) {
@@ -190,7 +195,17 @@
     if (tag === "i" || tag === "em") return wrapOnce("em", c);
     if (tag === "s" || tag === "del" || tag === "strike") return wrapOnce("del", c);
     if (tag === "code") return [{ t: "code", c }];
-    // span、font（Chrome 整页翻译）、u、mark 等：保留内容即可。
+    // v1.4.5：X 富文本与 Draft.js 常用 inline style / class 标记加粗、斜体、删除线。
+    if (tag === "span") {
+      const style = node.getAttribute("style") || "";
+      const cls = node.getAttribute("class") || "";
+      let out = c;
+      if (/\btext-decoration\s*:\s*[^;]*line-through/i.test(style) || /\bline-through\b/.test(cls)) out = wrapOnce("del", out);
+      if (/\bfont-style\s*:\s*italic\b/i.test(style) || /\bitalic\b/.test(cls)) out = wrapOnce("em", out);
+      if (/\bfont-weight\s*:\s*(bold|[6-9]00)\b/i.test(style) || /\bfont-(?:bold|extrabold)\b/.test(cls)) out = wrapOnce("strong", out);
+      return out;
+    }
+    // font（Chrome 整页翻译）、u、mark 等：保留内容即可。
     return c;
   }
 
@@ -446,17 +461,48 @@
     return candidates[0] || null;
   }
 
+  function coalesceInlines(nodes) {
+    const out = [];
+    for (const n of nodes || []) {
+      if (!n) continue;
+      if (n.t === "text") {
+        if (!n.v) continue;
+        const last = out[out.length - 1];
+        if (last && last.t === "text") last.v += n.v;
+        else out.push({ t: "text", v: n.v });
+      } else if (n.c) {
+        const inner = coalesceInlines(n.c);
+        if (!inner.length) continue;
+        const last = out[out.length - 1];
+        if (last && last.t === n.t && (n.t === "strong" || n.t === "em" || n.t === "del")) {
+          last.c = coalesceInlines([...last.c, ...inner]);
+        } else {
+          out.push({ ...n, c: inner });
+        }
+      } else {
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
   function tweetInlineToBlocks(textEl, ctx) {
     // 推文文字保留换行：以空行分段，单一换行保留。
-    const inlines = inlineChildren(textEl, ctx);
+    // v1.4.5：先合并相邻文本，并支持跨行/跨段的粗体/斜体/删除线，避免生成非法跨段 **...**。
+    const inlines = coalesceInlines(inlineChildren(textEl, ctx));
     const paras = [];
     let buf = [];
     const flushPara = () => {
-      const c = trimInlines(buf);
+      const c = coalesceInlines(trimInlines(buf));
       buf = [];
       if (c.length) paras.push({ t: "p", c });
     };
-    const pushText = (v) => {
+    const wrapMarks = (node, marks) => {
+      let cur = node;
+      for (let i = marks.length - 1; i >= 0; i--) cur = { t: marks[i], c: [cur] };
+      return cur;
+    };
+    const pushText = (v, marks) => {
       const parts = v.split(/(\n{2,})/);
       for (const part of parts) {
         if (!part) continue;
@@ -467,19 +513,20 @@
         const lines = part.split("\n");
         lines.forEach((line, i) => {
           if (i > 0) buf.push({ t: "br" });
-          if (line) buf.push({ t: "text", v: line });
+          if (line) buf.push(marks.length ? wrapMarks({ t: "text", v: line }, marks) : { t: "text", v: line });
         });
       }
     };
-    const convert = (nodes) => {
+    const convert = (nodes, marks) => {
       for (const n of nodes) {
-        if (n.t === "text") pushText(n.v);
+        if (n.t === "text") pushText(n.v, marks);
         else if (n.t === "br") buf.push({ t: "br" });
-        else if (n.c && !(n.t === "link" || n.t === "strong" || n.t === "em" || n.t === "del" || n.t === "code")) convert(n.c);
-        else buf.push(n);
+        else if (n.t === "strong" || n.t === "em" || n.t === "del") convert(n.c || [], marks.includes(n.t) ? marks : [...marks, n.t]);
+        else if (n.c && n.t !== "link" && n.t !== "code") convert(n.c, marks);
+        else buf.push(marks.length ? wrapMarks(n, marks) : n);
       }
     };
-    convert(inlines);
+    convert(inlines, []);
     flushPara();
     return paras;
   }
@@ -840,6 +887,12 @@
     return m[1] + mark + m[2] + mark + m[3];
   }
 
+  function isXEntityLink(plain, href) {
+    if (!plain || !href) return false;
+    if (!/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\//i.test(href)) return false;
+    return /^[@#＄$]\S+$/.test(plain);
+  }
+
   function mdInline(nodes, opt) {
     let s = "";
     for (const n of nodes || []) {
@@ -855,7 +908,9 @@
         const label = m[2];
         const plain = inlineText(n.c).trim();
         if (!label) continue;
-        if (plain === n.href || plain === n.href.replace(/^https?:\/\//, "")) s += m[1] + "<" + n.href + ">" + m[3];
+        // v1.4.5：@提及、#话题、$代码保持简洁，不再展开成冗长的 x.com/hashtag 链接。
+        if (isXEntityLink(plain, n.href)) s += m[1] + label + m[3];
+        else if (plain === n.href || plain === n.href.replace(/^https?:\/\//, "")) s += m[1] + "<" + n.href + ">" + m[3];
         else s += m[1] + "[" + label + "](" + escapeMdUrl(n.href) + ")" + m[3];
       } else if (n.t === "img") s += "![" + (n.alt && !/^image$/i.test(n.alt) ? n.alt : "image") + "](" + escapeMdUrl(imageRef(n.img, opt)) + ")";
     }
@@ -867,7 +922,8 @@
     for (const b of blocks || []) {
       if (b.t === "p") {
         let s = mdInline(b.c, opt);
-        s = s.replace(/^(\s*)(#{1,6}\s|>\s|[-+]\s|\d+\.\s)/, (all, sp, tok) => sp + "\\" + tok);
+        // v1.4.5：保留推文作者手写的「1. 」「- 」列表，仅避免意外变成标题或引用。
+        s = s.replace(/^(\s*)(#{1,6}\s|>\s)/, (all, sp, tok) => sp + "\\" + tok);
         parts.push(s);
       } else if (b.t === "h") {
         parts.push("#".repeat(b.level) + " " + mdInline(b.c, opt).replace(/\s*\n\s*/g, " "));
@@ -944,6 +1000,94 @@
     return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
   }
 
+  // ---------- 输出：干净纯文本（v1.4.5：用于剪贴板 text/plain，贴到微信/记事本不出现 Markdown 转义符） ----------
+
+  function plainInline(nodes) {
+    let s = "";
+    for (const n of nodes || []) {
+      if (n.t === "text") s += n.v;
+      else if (n.t === "br") s += "\n";
+      else if (n.t === "link") {
+        const raw = plainInline(n.c);
+        const m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        const label = m[2];
+        if (!label) continue;
+        if (isXEntityLink(label, n.href)) s += m[1] + label + m[3];
+        else if (label === n.href || label === n.href.replace(/^https?:\/\//, "") || n.href.startsWith("https://" + label.replace(/…$/, ""))) s += m[1] + n.href + m[3];
+        else s += m[1] + label + " (" + n.href + ")" + m[3];
+      } else if (n.c) {
+        s += plainInline(n.c);
+      } else if (n.t === "img") {
+        if (n.img && n.img.url) s += n.img.url;
+      }
+    }
+    return s;
+  }
+
+  function plainList(list, depth = 0) {
+    const pad = "  ".repeat(depth);
+    const lines = [];
+    list.items.forEach((item, i) => {
+      const marker = list.ordered ? (list.start || 1) + i + ". " : "• ";
+      const indent = pad + " ".repeat(marker.length);
+      const body = item
+        .map((b) => (b.t === "list" ? plainList(b, depth + 1) : plainBlocks([b])))
+        .filter(Boolean)
+        .join("\n");
+      const bodyLines = body.split("\n");
+      lines.push(pad + marker + (bodyLines[0] || ""));
+      for (const l of bodyLines.slice(1)) lines.push(l ? indent + l : "");
+    });
+    return lines.join("\n");
+  }
+
+  function plainBlocks(blocks) {
+    const parts = [];
+    for (const b of blocks || []) {
+      if (b.t === "p") {
+        const s = plainInline(b.c).trim();
+        if (s) parts.push(s);
+      } else if (b.t === "h") {
+        const s = plainInline(b.c).replace(/\s*\n\s*/g, " ").trim();
+        if (s) parts.push(s);
+      } else if (b.t === "hr") {
+        parts.push("────────");
+      } else if (b.t === "img") {
+        if (b.img && b.img.url) parts.push("[图片] " + b.img.url);
+      } else if (b.t === "code") {
+        parts.push(b.v);
+      } else if (b.t === "quote") {
+        const inner = plainBlocks(b.blocks);
+        if (inner) parts.push(inner.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
+      } else if (b.t === "quoteTweet") {
+        const head = [b.author.name, b.author.handle ? "@" + b.author.handle : ""].filter(Boolean).join(" ");
+        const lines = ["引用推文" + (head ? "：" + head : "") + (b.url ? " · " + b.url : "")];
+        const inner = plainBlocks(b.blocks.filter((x) => !(x.quotedLink && b.url)));
+        if (inner) lines.push(inner);
+        parts.push(lines.join("\n").split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
+      } else if (b.t === "list") {
+        parts.push(plainList(b));
+      }
+    }
+    return parts.filter(Boolean).join("\n\n");
+  }
+
+  function renderPlainText(post) {
+    const out = [];
+    if (post.title) out.push(post.title);
+    const meta = [];
+    const who = [post.author.name || "", post.author.handle ? "(@" + post.author.handle + ")" : ""].filter(Boolean).join(" ");
+    if (who) meta.push(who);
+    if (post.date) meta.push(post.date);
+    if (post.url) meta.push(post.url);
+    if (meta.length) out.push(meta.join(" · "));
+    const body = plainBlocks(post.blocks);
+    if (body) out.push(body);
+    if (post.truncated) out.push(TRUNC_NOTE);
+    if (post.partialArticle) out.push(PARTIAL_NOTE);
+    return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  }
+
   // ---------- 输出：HTML ----------
 
   function htmlInline(nodes, opt) {
@@ -990,7 +1134,7 @@
   }
 
   function renderHtml(post, opt = {}) {
-    const out = ['<meta charset="utf-8"><article>'];
+    const out = ['<meta charset="utf-8"><!--StartFragment--><article>'];
     if (post.title) out.push("<h1>" + escapeHtml(post.title) + "</h1>");
     const meta = [];
     const who = [post.author.name ? "<strong>" + escapeHtml(post.author.name) + "</strong>" : "", post.author.handle ? "(@" + escapeHtml(post.author.handle) + ")" : ""].filter(Boolean).join(" ");
@@ -1001,7 +1145,7 @@
     out.push(htmlBlocks(post.blocks, opt));
     if (post.truncated) out.push("<p><em>" + TRUNC_NOTE + "</em></p>");
     if (post.partialArticle) out.push("<p><em>" + PARTIAL_NOTE + "</em></p>");
-    out.push("</article>");
+    out.push("</article><!--EndFragment-->");
     return out.filter(Boolean).join("\n");
   }
 
@@ -1240,11 +1384,22 @@
         continue;
       }
       if (type === "blockquote") {
-        blocks.push({ t: "quote", blocks: [{ t: "p", c: fxInline(b, entities) }] });
+        const last = blocks[blocks.length - 1];
+        const para = { t: "p", c: fxInline(b, entities) };
+        if (last && last.t === "quote") last.blocks.push(para);
+        else blocks.push({ t: "quote", blocks: [para] });
         continue;
       }
       if (type === "code-block") {
-        blocks.push({ t: "code", v: text, lang: (b.data && b.data.language) || "" });
+        // v1.4.5：Draft.js 逐行存储代码块，连续 code-block 合并为同一个代码块。
+        const lang = (b.data && b.data.language) || "";
+        const last = blocks[blocks.length - 1];
+        if (last && last.t === "code" && (!lang || !last.lang || last.lang === lang)) {
+          last.v += "\n" + text;
+          if (!last.lang && lang) last.lang = lang;
+        } else {
+          blocks.push({ t: "code", v: text, lang });
+        }
         continue;
       }
       if (!text.trim() && !(b.entityRanges || []).length) continue; // 空段落只是间距
@@ -1404,6 +1559,7 @@
     mergeFxPost,
     fxArticleBlocks,
     renderMarkdown,
+    renderPlainText,
     renderHtml,
     normalizeImage,
     findPostInDocument,

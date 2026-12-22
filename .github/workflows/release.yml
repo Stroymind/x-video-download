@@ -19,7 +19,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           mkdir -p dist/x-video-download
-          cp -r manifest.json background.js content.js content.css popup.html popup.css popup.js post-export.js screenshot.js translate.js README.md icons lib dist/x-video-download/
+          cp -r manifest.json background.js content.js content.css popup.html popup.css popup.js post-export.js screenshot.js translate.js subtitles.js README.md icons lib dist/x-video-download/
           (cd dist && zip -r "../x-video-download-${TAG}.zip" x-video-download)
 
       - name: Publish GitHub Release

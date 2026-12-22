@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "X 视频下载・图片复制下载・全文复制导出・中英对照翻译・框选截图",
-  "version": "1.4.4",
-  "description": "在 X 分享菜单下载视频并选清晰度、复制或下载原图、保留格式复制全文或导出推文与图片；英文推文中英对照翻译；任何网页都能框选截图并复制或下载。不会收集或上传你的数据。",
+  "name": "X 视频下载・双语字幕・图片复制下载・全文复制导出・中英对照翻译・框选截图",
+  "version": "1.4.5",
+  "description": "在 X 分享菜单下载视频并选清晰度、为视频自动生成中英双语字幕、复制或下载原图、保留格式复制全文或导出推文；英文推文中英对照翻译；任何网页都能框选截图。不会收集你的数据。",
   "minimum_chrome_version": "120",
   "permissions": [
     "downloads",
@@ -16,10 +16,17 @@
     "https://pbs.twimg.com/*",
     "https://translate.googleapis.com/*",
     "https://clients5.google.com/*",
-    "https://api.fxtwitter.com/*"
+    "https://api.fxtwitter.com/*",
+    "https://api.groq.com/*",
+    "https://api.openai.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
   ],
   "action": {
-    "default_title": "X 视频下载・图片复制下载・全文复制导出・中英对照翻译・框选截图",
+    "default_title": "X 助手",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -27,6 +34,7 @@
       "128": "icons/icon128.png"
     }
   },
+  "options_page": "popup.html",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -48,7 +56,8 @@
         "lib/zip.js",
         "post-export.js",
         "content.js",
-        "translate.js"
+        "translate.js",
+        "subtitles.js"
       ],
       "css": [
         "content.css"

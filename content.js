@@ -23,7 +23,7 @@
   // 推文容器：新版（article）、旧版（article[data-testid='tweet']），以及少数没有 article 的布局。
   const POST_FALLBACK_SELECTOR = "[data-testid='cellInnerDiv']";
   const SHARE_WINDOW_MS = 4000;
-  const SHARE_RETRY_MS = [0, 60, 150, 300, 600, 1000, 1600, 2500, 3500];
+  const SHARE_RETRY_MS = [0, 80, 250, 600, 1200, 2500];
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   // 分享按钮的 aria-label（多种语言）。只匹配开头，避免误判其他按钮。
@@ -362,6 +362,9 @@
       copyOriginal: "复制原图",
       downloadOriginal: "下载原图",
       exportedPost: "已导出推文",
+      subtitles: "双语字幕",
+      subtitlesOff: "关闭双语字幕",
+      downloadSrt: "下载双语字幕",
     },
     en: {
       downloadVideo: "Download video",
@@ -408,6 +411,9 @@
       copyOriginal: "Copy original image",
       downloadOriginal: "Download original image",
       exportedPost: "Post exported",
+      subtitles: "Bilingual subtitles",
+      subtitlesOff: "Hide subtitles",
+      downloadSrt: "Download subtitles",
     },
   };
   function t(key, vars) {
@@ -516,6 +522,18 @@
     }
 
     doc.addEventListener("pointerdown", recordTrigger, true);
+    // v1.4.5：鼠标移到「分享」按钮上就预热清晰度与图片数据，点开菜单时已经准备好。
+    let lastHoverButton = null;
+    doc.addEventListener("pointerover", (event) => {
+      const target = event.target;
+      const button = target && target.closest ? target.closest("button, [role='button']") : null;
+      if (!button || button === lastHoverButton) return;
+      lastHoverButton = button;
+      const hit = shareButtonFrom(button);
+      if (!hit) return;
+      const status = statusFromArticle(hit.article);
+      if (status && status.id) prefetch(status);
+    }, { capture: true, passive: true });
     doc.addEventListener("click", (event) => {
       // 键盘触发（Enter/Space）只会有 click。
       if (event.detail === 0) recordTrigger(event);
@@ -595,38 +613,60 @@
     }
 
     // 复制 X 原生菜单项目的样式，让「下载视频」看起来像内置功能。
-    function adoptNativeStyles(item, sample) {
-      if (!sample || !win) return;
+    // v1.4.5：同一菜单只采样一次原生项的 getComputedStyle，避免多次强制回流。
+    function sampleMenuStyle(sample) {
+      if (!sample || !win) return null;
+      const cached = sample.__xvdStyleSample;
+      if (cached && now() - cached.at < 2000) return cached;
       const cs = win.getComputedStyle(sample);
-      const copy = ["color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "backgroundColor"];
-      for (const prop of copy) {
-        const value = cs[prop];
-        if (value) item.style[prop] = value;
+      const props = {};
+      for (const prop of ["color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"]) {
+        if (cs[prop]) props[prop] = cs[prop];
       }
-      item.style.backgroundColor = "transparent";
+      let iconColor = "";
+      let iconGap = "";
       const sampleIcon = sample.querySelector("svg");
-      const icon = item.querySelector(".xvd-menu-icon");
-      if (sampleIcon && icon) {
+      if (sampleIcon) {
         const ics = win.getComputedStyle(sampleIcon);
-        if (ics.color) icon.style.color = ics.color;
+        if (ics.color) iconColor = ics.color;
         const holder = sampleIcon.parentElement;
         if (holder && holder !== sample) {
           const hcs = win.getComputedStyle(holder);
           const gap = hcs.marginInlineEnd || hcs.marginRight;
-          const iconWrap = item.querySelector(".xvd-menu-icon-wrap");
-          if (gap && parseFloat(gap) > 0 && iconWrap) iconWrap.style.marginInlineEnd = gap;
+          if (gap && parseFloat(gap) > 0) iconGap = gap;
         }
       }
-      // 文字颜色以原生项目里的文字为准。
+      let textColor = "";
       const textNode = [...sample.querySelectorAll("span, div")].find((node) => (node.textContent || "").trim());
       if (textNode) {
         const tcs = win.getComputedStyle(textNode);
-        if (tcs.color) item.style.color = tcs.color;
+        if (tcs.color) textColor = tcs.color;
       }
+      const res = { at: now(), props, iconColor, iconGap, textColor, display: cs.display || "" };
+      sample.__xvdStyleSample = res;
+      return res;
+    }
+
+    function adoptNativeStyles(item, sample) {
+      const s = sampleMenuStyle(sample);
+      if (!s) return;
+      for (const prop of Object.keys(s.props)) item.style[prop] = s.props[prop];
+      item.style.backgroundColor = "transparent";
+      const icon = item.querySelector(".xvd-menu-icon");
+      if (icon && s.iconColor) icon.style.color = s.iconColor;
+      if (s.iconGap) {
+        const iconWrap = item.querySelector(".xvd-menu-icon-wrap");
+        if (iconWrap) iconWrap.style.marginInlineEnd = s.iconGap;
+      }
+      if (s.textColor) item.style.color = s.textColor;
     }
 
     function markTheme(root, sample) {
       if (!win) return;
+      if (sample && sample.__xvdThemeSample && now() - sample.__xvdThemeSample.at < 2000) {
+        root.classList.toggle("xvd-dark", sample.__xvdThemeSample.dark === true);
+        return;
+      }
       let node = sample || root.parentElement;
       let dark = null;
       while (node && dark === null) {
@@ -649,6 +689,7 @@
           dark = (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255 > 0.5;
         }
       }
+      if (sample) sample.__xvdThemeSample = { at: now(), dark: dark === true };
       root.classList.toggle("xvd-dark", dark === true);
     }
 
@@ -1213,6 +1254,8 @@
       "M14 2H6C4.9 2 4 2.9 4 4v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM8 12h8v2H8v-2zm0 4h8v2H8v-2zm0-8h3v2H8V8z";
     const EXPORT_ICON =
       "M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10zm-8-1l4-4h-2.5v-3h-3v3H8l4 4z";
+    const SUBS_ICON =
+      "M19.5 4h-15C3.12 4 2 5.12 2 6.5v11C2 18.88 3.12 20 4.5 20h15c1.38 0 2.5-1.12 2.5-2.5v-11C22 5.12 20.88 4 19.5 4zm.5 13.5c0 .28-.22.5-.5.5h-15c-.28 0-.5-.22-.5-.5v-11c0-.28.22-.5.5-.5h15c.28 0 .5.22.5.5v11zM6 13h4v2H6v-2zm6 0h6v2h-6v-2zm-6-3h8v2H6v-2zm10 0h2v2h-2v-2z";
 
     function postApi() {
       return globalThis.XVDPost || null;
@@ -1372,7 +1415,8 @@
         if (!api) throw new Error("module");
         actionStatus(root, t("preparingText"), false);
         // 先在点击事件内开始写入剪贴板，内容以 Promise 传入，避免等待网络后失去用户操作授权。
-        const postPromise = resolveFullPost(state.trigger);
+        // v1.4.5：菜单打开时已预热完整内容（30 秒内有效），点击后几乎瞬间完成。
+        const postPromise = warmFullPost(state.trigger);
         let post = null;
         let written = false;
         const clip = win.navigator.clipboard;
@@ -1385,7 +1429,8 @@
             });
             const textPromise = postPromise.then((p) => {
               if (!p) throw new Error("post");
-              return new Blob([api.renderMarkdown(p)], { type: "text/plain" });
+              // v1.4.5：纯文字剪贴板改为干净的可读文本（微信、聊天软件、记事本不再出现 \_ ** <链接> 等 Markdown 符号）。
+              return new Blob([api.renderPlainText ? api.renderPlainText(p) : api.renderMarkdown(p)], { type: "text/plain" });
             });
             htmlPromise.catch(() => {});
             textPromise.catch(() => {});
@@ -1402,17 +1447,17 @@
         }
         post = await postPromise;
         if (!post) throw new Error("post");
-        const markdown = api.renderMarkdown(post);
+        const plainText = api.renderPlainText ? api.renderPlainText(post) : api.renderMarkdown(post);
         if (!written) {
           if (clip && typeof clip.writeText === "function") {
             try {
-              await clip.writeText(markdown);
+              await clip.writeText(plainText);
               written = true;
             } catch {
               written = false;
             }
           }
-          if (!written) written = legacyCopy(markdown);
+          if (!written) written = legacyCopy(plainText);
         }
         if (!written) throw new Error("clipboard");
         let message = t("copiedPost");
@@ -1472,7 +1517,7 @@
         if (!api) throw new Error("module");
         actionStatus(root, t("preparing"), false);
         closeMenu(); // Frame-0：导出在后台进行
-        const post = await resolveFullPost(state.trigger);
+        const post = await warmFullPost(state.trigger);
         if (!post) throw new Error("post");
         const base = baseName(post, state.trigger.status);
         const images = post.images || [];
@@ -1536,31 +1581,99 @@
       }
     }
 
+    function warmFullPost(st) {
+      if (st.fullPromise && now() - st.fullAt < 30000) return st.fullPromise;
+      st.fullAt = now();
+      st.fullPromise = resolveFullPost(st).catch(() => null);
+      return st.fullPromise;
+    }
+
+    function subsApi() {
+      return globalThis.__XVD_SUBS || null;
+    }
+
+    function buildSubsItem(menu, st, kind) {
+      const root = doc.createElement("div");
+      root.className = "xvd-root xvd-action-root xvd-subs-root notranslate";
+      root.setAttribute("translate", "no");
+      root.dataset.xvdKind = kind;
+      const item = doc.createElement("div");
+      item.className = "xvd-menu-item";
+      item.setAttribute("role", "menuitem");
+      item.setAttribute("tabindex", "0");
+      const iconWrap = doc.createElement("div");
+      iconWrap.className = "xvd-menu-icon-wrap";
+      iconWrap.appendChild(svgIcon(doc, kind === "subs" ? SUBS_ICON : DOWNLOAD_ICON, "xvd-menu-icon"));
+      const text = doc.createElement("div");
+      text.className = "xvd-menu-text";
+      item.append(iconWrap, text);
+      root.appendChild(item);
+      const sample = nativeItems(menu)[0] || null;
+      adoptNativeStyles(item, sample);
+      markTheme(root, sample || menuRoot(menu));
+      const state = { trigger: st, busy: false };
+      root.__xvdState = state;
+      relabelSubs(root);
+      keepOpen(root);
+      const activate = (event) => {
+        stop(event);
+        const api = subsApi();
+        closeMenu();
+        if (!api) return;
+        const trig = state.trigger;
+        if (kind === "subs") api.toggleForPost(trig.article, trig.status);
+        else api.downloadSrt(trig.article, trig.status);
+      };
+      item.addEventListener("click", activate, true);
+      item.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") activate(event);
+      }, true);
+      return root;
+    }
+
+    function relabelSubs(root) {
+      const text = root.querySelector(".xvd-menu-text");
+      if (!text) return;
+      const api = subsApi();
+      const st = root.__xvdState && root.__xvdState.trigger;
+      if (root.dataset.xvdKind === "subs-srt") text.textContent = t("downloadSrt");
+      else text.textContent = api && st && api.isShowing(st.article, st.status) ? t("subtitlesOff") : t("subtitles");
+    }
+
+    const ORDER = ["video", "subs", "subs-srt", "copy", "download", "copytext", "export"];
+
     function ensureItems(menu, st) {
       const container = insertionContainer(menu);
       if (!container) return;
-      // 在整个弹窗范围去重，防止 React 重绘、嵌套菜单或多实例注入导致菜单首尾各出现一组。
+      // v1.4.4 + v1.4.5：在整个弹窗范围去重，同时清除扩展重新加载前旧脚本残留的节点，防止首尾双份或死按钮。
       const scope = menu.closest("[data-share-menu], [data-base-ui-portal], [data-testid='Dropdown']") || menuRoot(menu) || menu;
       const existing = (kind) => {
         const all = [...scope.querySelectorAll(`.xvd-root[data-xvd-kind='${kind}']`)];
-        if (all.length > 1) {
-          for (let i = 1; i < all.length; i++) all[i].remove();
-        }
-        return all[0] || null;
+        const mine = all.filter((r) => r.__xvdState);
+        const keep = mine[0] || null;
+        for (const r of all) if (r !== keep) r.remove();
+        return keep;
       };
-      // 顺序：下载视频 → 复制图片 → 下载图片
+      // 顺序：下载视频 → 双语字幕 → 下载双语字幕 → 下载图片 → 复制全文 → 导出推文
       if (st.showVideo && !existing("video")) {
-        const root = buildItem(doc, menu, st);
-        container.appendChild(root);
+        container.appendChild(buildItem(doc, menu, st));
+      }
+      const subs = subsApi();
+      if (st.showVideo && subs) {
+        if (!existing("subs")) container.appendChild(buildSubsItem(menu, st, "subs"));
+        const hasCues = subs.hasCues(st.article, st.status);
+        const srt = existing("subs-srt");
+        if (hasCues && !srt) container.appendChild(buildSubsItem(menu, st, "subs-srt"));
+        else if (!hasCues && srt) srt.remove();
+        for (const root of scope.querySelectorAll(".xvd-subs-root")) {
+          if (!root.__xvdState) continue;
+          root.__xvdState.trigger = st;
+          relabelSubs(root);
+        }
       }
       if (st.photos && st.photos.length) {
         // v1.4.2：分享菜单不再提供「复制图片」（改为右键图片 →「复制原图」）。
-        if (!existing("download")) {
-          const anchor = existing("video");
-          const root = buildPhotoItem(doc, menu, st, "download");
-          if (anchor) anchor.after(root);
-          else container.appendChild(root);
-        }
+        if (!existing("download")) container.appendChild(buildPhotoItem(doc, menu, st, "download"));
         for (const root of scope.querySelectorAll(".xvd-photo-root")) {
           if (root.__xvdState) {
             root.__xvdState.trigger = st;
@@ -1570,18 +1683,13 @@
       }
       // 复制全文、导出推文：每一条推文都显示，排在视频／图片项目之后。
       for (const kind of ["copytext", "export"]) {
-        if (!existing(kind)) {
-          const root = buildActionItem(menu, st, kind);
-          const prev = kind === "copytext" ? existing("download") || existing("copy") || existing("video") : existing("copytext") || existing("download") || existing("copy") || existing("video");
-          if (prev) prev.after(root);
-          else container.appendChild(root);
-        }
+        if (!existing(kind)) container.appendChild(buildActionItem(menu, st, kind));
       }
       for (const root of scope.querySelectorAll(".xvd-action-root")) {
         if (root.__xvdState) root.__xvdState.trigger = st;
       }
       // 统一收拢到 container 末尾（最后一个原生项之后），保证顺序且绝不出现在菜单顶部。
-      const order = ["video", "copy", "download", "copytext", "export"].map(existing).filter(Boolean);
+      const order = ORDER.map(existing).filter(Boolean);
       const items = nativeItems(menu);
       let lastNative = items.length ? items[items.length - 1] : null;
       while (lastNative && lastNative.parentElement && lastNative.parentElement !== container) {
@@ -1790,11 +1898,20 @@
         if (!menu.__xvdCtx || menu.__xvdCtx.at !== lastPhotoContext.at) menu.__xvdCtx = lastPhotoContext;
       }
       if (!menu.__xvdCtx) return;
-      const existingCopy = menu.querySelector(".xvd-ctx-root[data-xvd-kind='ctx-copy']");
-      const existingDl = menu.querySelector(".xvd-ctx-root[data-xvd-kind='ctx-download']");
+      const container = insertionContainer(menu);
+      if (!container) return;
+      const scope = menu.closest("[data-share-menu], [data-base-ui-portal], [data-testid='Dropdown']") || menuRoot(menu) || menu;
+      const pickOne = (kind) => {
+        const all = [...scope.querySelectorAll(`.xvd-ctx-root[data-xvd-kind='${kind}']`)];
+        const mine = all.filter((r) => r.__xvdState);
+        const keep = mine[0] || null;
+        for (const r of all) if (r !== keep) r.remove();
+        return keep;
+      };
+      const existingCopy = pickOne("ctx-copy");
+      const existingDl = pickOne("ctx-download");
       const items = nativeItems(menu);
       const anchorItem = items.find((it) => PHOTO_CONTEXT_MENU_RE.test(it.textContent || "")) || null;
-      const container = insertionContainer(menu);
       const wrapOf = (node) => {
         let w = node;
         while (w.parentElement && w.parentElement !== container && w.parentElement !== menu && w.parentElement.children.length === 1) w = w.parentElement;
@@ -1833,6 +1950,7 @@
         else if (kind === "export") text.textContent = t("exportPost");
         else if (kind === "ctx-copy") text.textContent = t("copyOriginal");
         else if (kind === "ctx-download") text.textContent = t("downloadOriginal");
+        else if (kind === "subs" || kind === "subs-srt") relabelSubs(root);
         const panel = root.querySelector(".xvd-photo-panel");
         if (panel && (kind === "copy" || kind === "download")) {
           panel.setAttribute("aria-label", kind === "copy" ? t("pickCopy") : t("pickDownload"));
@@ -1870,11 +1988,20 @@
     }
 
     function scan() {
-      scanPhotoContextMenus();
-      for (const menu of candidateMenus()) {
+      if (!aliveRuntime()) {
+        teardown();
+        return;
+      }
+      let anyMenu = false;
+      const menus = candidateMenus();
+      for (const menu of menus) {
         if (menu.closest(".xvd-root")) continue;
         if (!nativeItems(menu).length) continue;
-        if (isPhotoContextMenu(menu)) continue;
+        if (isPhotoContextMenu(menu)) {
+          anyMenu = true;
+          ensurePhotoContextItems(menu);
+          continue;
+        }
         if (!isShareMenu(menu, pending)) continue;
         const trigger = resolveTrigger(menu);
         if (!trigger || !trigger.status || !trigger.status.id) continue;
@@ -1905,7 +2032,43 @@
           }
         }
         ensureItems(menu, st);
+        anyMenu = true;
+        warmFullPost(st);
       }
+      setMenuOpen(anyMenu);
+    }
+
+    // v1.4.5：只有菜单开着时才用定时器补扫（以前是整页每 0.7 秒永久轮询）。
+    let menuOpen = false;
+    let menuTimer = 0;
+    function setMenuOpen(open) {
+      menuOpen = open;
+      if (!win) return;
+      win.clearTimeout(menuTimer);
+      if (open) menuTimer = win.setTimeout(() => schedule(), 400);
+    }
+
+    function aliveRuntime() {
+      if (globalThis.__XVD_TEST) return true;
+      try {
+        return !!(chrome && chrome.runtime && chrome.runtime.id);
+      } catch {
+        return false;
+      }
+    }
+
+    let torn = false;
+    function teardown() {
+      if (torn) return;
+      torn = true;
+      try {
+        observer.disconnect();
+      } catch {
+        /* ignore */
+      }
+      if (win) win.clearTimeout(menuTimer);
+      for (const root of doc.querySelectorAll(".xvd-root")) if (root.__xvdState) root.remove();
+      if (globalThis.__XVD_STARTED) globalThis.__XVD_STARTED = null;
     }
 
     function scheduleRetries() {
@@ -1939,12 +2102,19 @@
       return false;
     }
 
-    // v1.4.3：菜单节点出现时走 microtask 同帧扫描（0ms），其它 mutation 仍 30ms 防抖。
+    // v1.4.3：菜单节点出现时走 microtask 同帧扫描（0ms）。
+    // v1.4.5：其他 DOM 变化（时间轴滚动、视频播放计时等，每秒上百次）只有在菜单开着时才触发扫描。
     function schedule(mutations) {
-      if (!win) return;
+      if (!win || torn) return;
       let urgent = false;
       if (mutations && mutations.length) {
         for (const m of mutations) {
+          if (m.type === "attributes") {
+            if (m.attributeName === "aria-expanded" && m.target.getAttribute && m.target.getAttribute("aria-expanded") === "true") urgent = true;
+            else if (menuOpen) urgent = true;
+            if (urgent) break;
+            continue;
+          }
           for (const n of m.addedNodes || []) {
             if (nodeLooksLikeMenu(n)) {
               urgent = true;
@@ -1953,6 +2123,7 @@
           }
           if (urgent) break;
         }
+        if (!urgent && !menuOpen) return;
       }
       if (urgent) {
         if (!microQueued) {
@@ -1976,10 +2147,17 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["aria-expanded", "data-open", "style", "hidden", "aria-hidden"],
+      // v1.4.5：不再监听整页的 style 变化（视频、动画每帧都会改 style）。
+      attributeFilter: ["aria-expanded", "data-open", "hidden"],
     });
-    // 备用：万一菜单是用属性切换显示、或事件顺序特殊，也定期检查一次已打开的分享菜单。
-    if (win) win.setInterval(schedule, 700);
+    globalThis.__XVD_HELPERS = {
+      statusFromArticle,
+      postContainerOf,
+      parseStatusHref,
+      saveBlob,
+      toast: (message, isError) => showNativeToast(message, isError),
+      uiLang: () => uiLang,
+    };
     return { scan };
   }
 

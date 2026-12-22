@@ -1,9 +1,13 @@
 // 中英对照翻译：在 X 的英文推文下方显示中文译文，原文保持不动。
-// 只翻译滚动到画面附近的推文，同时最多 3 个翻译请求。
+// v1.4.5：改为增量监听 + 可见推文微批处理（一次请求翻译多条）+ 会话级持久化缓存，响应速度提升数倍。
 
 (function xvdTranslate() {
   const DEFAULTS = { autoTranslate: true, targetLang: "zh-CN" };
-  const MAX_INFLIGHT = 3;
+  const MAX_BATCH_INFLIGHT = 2;
+  const BATCH_SIZE = 20;
+  const BATCH_WAIT_MS = 40;
+  const SESSION_CACHE_KEY = "xvdtMemV1";
+  const SESSION_CACHE_MAX = 300;
   const TEXT_SELECTOR =
     "[data-testid='tweetText'], article div[dir='auto'].whitespace-pre-wrap, article div[dir='auto'][lang]";
 
@@ -19,6 +23,15 @@
   function storageArea() {
     try {
       if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) return chrome.storage.local;
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function sessionArea() {
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.session) return chrome.storage.session;
     } catch {
       /* ignore */
     }
@@ -141,8 +154,53 @@
     const states = new WeakMap(); // textEl -> state
     const known = new Set(); // textEl
     const queue = [];
-    let inflight = 0;
+    let inflightBatches = 0;
+    let batchTimer = 0;
+    let torn = false;
     const memory = new Map(); // lang\0text -> translated
+    let cacheSaveTimer = 0;
+
+    function aliveRuntime() {
+      if (globalThis.__XVD_TEST) return true;
+      try {
+        return !!(chrome && chrome.runtime && chrome.runtime.id);
+      } catch {
+        return false;
+      }
+    }
+
+    function persistMemorySoon() {
+      const sArea = sessionArea();
+      if (!sArea || !win) return;
+      if (cacheSaveTimer) return;
+      cacheSaveTimer = win.setTimeout(() => {
+        cacheSaveTimer = 0;
+        if (torn) return;
+        try {
+          const entries = [...memory.entries()].slice(-SESSION_CACHE_MAX);
+          sArea.set({ [SESSION_CACHE_KEY]: entries }).catch(() => {});
+        } catch {
+          /* ignore */
+        }
+      }, 600);
+    }
+
+    function loadSessionCache() {
+      const sArea = sessionArea();
+      if (!sArea) return;
+      Promise.resolve(sArea.get(SESSION_CACHE_KEY))
+        .then((o) => {
+          const entries = o && o[SESSION_CACHE_KEY];
+          if (!Array.isArray(entries)) return;
+          for (const pair of entries) {
+            if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && !memory.has(pair[0])) {
+              memory.set(pair[0], pair[1]);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+    loadSessionCache();
 
     const io =
       win && typeof win.IntersectionObserver === "function"
@@ -325,53 +383,122 @@
     }
 
     function enqueue(st) {
-      if (st.status === "queued" || st.status === "loading") return;
-      st.status = "queued";
-      queue.push(st);
-      pump();
-    }
-
-    function pump() {
-      while (inflight < MAX_INFLIGHT && queue.length) {
-        const st = queue.shift();
-        if (!st.textEl.isConnected) continue;
-        void run(st);
-      }
-    }
-
-    async function run(st) {
+      if (torn || st.status === "queued" || st.status === "loading") return;
       const text = textOf(st.textEl);
       const lang = settings.targetLang;
-      st.status = "loading";
-      st.source = text;
-      render(st);
-      inflight++;
-      let result;
       const key = lang + "\u0000" + text;
       if (memory.has(key)) {
-        result = { ok: true, translatedText: memory.get(key) };
-      } else {
-        try {
-          result = await runtime.sendMessage({ type: "xvd-translate", text, targetLang: lang });
-        } catch {
-          result = { ok: false, message: ui("updated") };
-        }
-      }
-      inflight--;
-      if (settings.targetLang !== lang) {
-        st.status = "idle";
-        maybeTranslate(st);
-      } else if (result && result.ok && typeof result.translatedText === "string") {
-        memory.set(key, result.translatedText);
-        st.translated = result.translatedText.trim();
+        st.source = text;
+        st.translated = memory.get(key).trim();
         st.lang = lang;
         st.status = "done";
         render(st);
-      } else {
-        st.status = "error";
-        st.error = (result && result.message) || ui("error");
-        render(st);
+        return;
       }
+      st.status = "queued";
+      st.source = text;
+      queue.push(st);
+      if (queue.length >= BATCH_SIZE) {
+        if (win && batchTimer) {
+          win.clearTimeout(batchTimer);
+          batchTimer = 0;
+        }
+        pump();
+      } else if (win && !batchTimer) {
+        batchTimer = win.setTimeout(() => {
+          batchTimer = 0;
+          pump();
+        }, BATCH_WAIT_MS);
+      } else if (!win) {
+        pump();
+      }
+    }
+
+    function pump() {
+      if (torn) return;
+      while (inflightBatches < MAX_BATCH_INFLIGHT && queue.length) {
+        const batch = [];
+        while (batch.length < BATCH_SIZE && queue.length) {
+          const st = queue.shift();
+          if (!st || !st.textEl.isConnected) continue;
+          const text = textOf(st.textEl);
+          const lang = settings.targetLang;
+          const key = lang + "\u0000" + text;
+          if (memory.has(key)) {
+            st.source = text;
+            st.translated = memory.get(key).trim();
+            st.lang = lang;
+            st.status = "done";
+            render(st);
+            continue;
+          }
+          st.status = "loading";
+          st.source = text;
+          render(st);
+          batch.push({ st, text, key });
+        }
+        if (batch.length) void runBatch(batch, settings.targetLang);
+      }
+    }
+
+    async function runBatch(batch, lang) {
+      if (!aliveRuntime()) {
+        teardown();
+        return;
+      }
+      inflightBatches++;
+      // 同一批次内相同文字去重，减少发送字符量
+      const uniqueTexts = [];
+      const textIndex = new Map();
+      for (const item of batch) {
+        if (!textIndex.has(item.text)) {
+          textIndex.set(item.text, uniqueTexts.length);
+          uniqueTexts.push(item.text);
+        }
+      }
+      let results = null;
+      try {
+        if (uniqueTexts.length === 1) {
+          const single = await runtime.sendMessage({ type: "xvd-translate", text: uniqueTexts[0], targetLang: lang });
+          results = [single];
+        } else {
+          const res = await runtime.sendMessage({ type: "xvd-translate-batch", texts: uniqueTexts, targetLang: lang });
+          if (res && res.ok && Array.isArray(res.results) && res.results.length === uniqueTexts.length) {
+            results = res.results;
+          } else {
+            // 兼容仅处理单条消息的环境
+            results = await Promise.all(
+              uniqueTexts.map((text) => runtime.sendMessage({ type: "xvd-translate", text, targetLang: lang }).catch(() => ({ ok: false })))
+            );
+          }
+        }
+      } catch {
+        results = uniqueTexts.map(() => ({ ok: false, message: ui("updated") }));
+      }
+      inflightBatches--;
+      if (torn) return;
+      let savedAny = false;
+      for (const item of batch) {
+        const { st, key, text } = item;
+        const result = results && results[textIndex.get(text)];
+        if (settings.targetLang !== lang) {
+          st.status = "idle";
+          maybeTranslate(st);
+        } else if (result && result.ok && typeof result.translatedText === "string") {
+          memory.set(key, result.translatedText);
+          while (memory.size > SESSION_CACHE_MAX) memory.delete(memory.keys().next().value);
+          savedAny = true;
+          st.translated = result.translatedText.trim();
+          st.lang = lang;
+          st.status = "done";
+          render(st);
+        } else {
+          st.status = "error";
+          st.error = (result && result.message) || ui("error");
+          render(st);
+        }
+      }
+      if (savedAny) persistMemorySoon();
       pump();
     }
 
@@ -384,7 +511,12 @@
       return out;
     }
 
-    function processAll(rootNode) {
+    function processAll(rootNode, skipPrune) {
+      if (torn) return;
+      if (!aliveRuntime()) {
+        teardown();
+        return;
+      }
       // 先读完已保存的设置（译文语言、自动翻译）再处理，避免用默认设置误翻译。
       if (!settingsReady && storageArea()) return;
       for (const el of candidates(rootNode || doc)) {
@@ -392,6 +524,7 @@
         if (!io) st.visible = true;
         maybeTranslate(st);
       }
+      if (skipPrune) return;
       // 清掉已被移除的节点。
       for (const el of known) {
         if (!el.isConnected) {
@@ -404,6 +537,32 @@
           if (st && !st.root.isConnected) placeRoot(el, st.root);
         }
       }
+    }
+
+    function teardown() {
+      if (torn) return;
+      torn = true;
+      try {
+        mo.disconnect();
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (io) io.disconnect();
+      } catch {
+        /* ignore */
+      }
+      if (win) {
+        win.clearTimeout(timer);
+        win.clearTimeout(batchTimer);
+        win.clearTimeout(cacheSaveTimer);
+      }
+      for (const el of known) {
+        const st = states.get(el);
+        if (st && st.root && st.root.isConnected) st.root.remove();
+      }
+      known.clear();
+      if (globalThis.__XVDT_STARTED) globalThis.__XVDT_STARTED = null;
     }
 
     function refreshAll() {
@@ -423,27 +582,80 @@
       processAll(doc);
     }
 
+    // v1.4.5：增量收集新加入的 DOM 子树，避免每次微小的页面变动都全量 querySelectorAll。
     let timer = 0;
-    function schedule() {
-      if (!win) return;
-      win.clearTimeout(timer);
-      timer = win.setTimeout(() => {
-        try {
-          processAll(doc);
-        } catch (error) {
-          if (globalThis.__XVD_TEST) (globalThis.__XVD_ERRORS || (globalThis.__XVD_ERRORS = [])).push(String(error && error.stack));
+    const pendingRoots = new Set();
+    let needsPrune = false;
+
+    function flushPending() {
+      if (torn) return;
+      try {
+        const roots = [...pendingRoots];
+        pendingRoots.clear();
+        const prune = needsPrune;
+        needsPrune = false;
+        if (!roots.length && !prune) return;
+        if (roots.length > 25 || roots.includes(doc)) {
+          processAll(doc, false);
+          return;
         }
-      }, 120);
+        for (const r of roots) {
+          if (r && r.isConnected !== false) processAll(r, true);
+        }
+        if (prune) {
+          for (const el of known) {
+            if (!el.isConnected) {
+              const st = states.get(el);
+              if (st && st.root.isConnected) st.root.remove();
+              if (io) io.unobserve(el);
+              known.delete(el);
+            } else {
+              const st = states.get(el);
+              if (st && !st.root.isConnected) placeRoot(el, st.root);
+            }
+          }
+        }
+      } catch (error) {
+        if (globalThis.__XVD_TEST) (globalThis.__XVD_ERRORS || (globalThis.__XVD_ERRORS = [])).push(String(error && error.stack));
+      }
+    }
+
+    function schedule() {
+      if (!win || torn) return;
+      if (timer) return;
+      timer = win.setTimeout(() => {
+        timer = 0;
+        flushPending();
+      }, 60);
+    }
+
+    function isIgnoredNode(n) {
+      if (!n || n.nodeType !== 1) return true;
+      const tag = n.tagName;
+      if (tag === "SVG" || tag === "PATH" || tag === "STYLE" || tag === "SCRIPT" || tag === "VIDEO") return true;
+      if (n.classList && (n.classList.contains("xvdt-root") || n.classList.contains("xvd-root") || n.classList.contains("xvd-sub-stage") || n.classList.contains("xvd-sub-btn"))) return true;
+      return false;
     }
 
     const mo = new win.MutationObserver((records) => {
+      if (torn) return;
+      let queued = false;
       for (const r of records) {
-        if (r.target && r.target.closest && r.target.closest(".xvdt-root, .xvd-root")) continue;
-        schedule();
-        return;
+        if (r.target && r.target.closest && r.target.closest(".xvdt-root, .xvd-root, .xvd-sub-stage")) continue;
+        if (r.removedNodes && r.removedNodes.length) {
+          needsPrune = true;
+          queued = true;
+        }
+        for (const n of r.addedNodes || []) {
+          if (isIgnoredNode(n)) continue;
+          pendingRoots.add(n);
+          queued = true;
+        }
       }
+      if (queued) schedule();
     });
-    mo.observe(doc.documentElement || doc, { childList: true, subtree: true, characterData: true });
+    // v1.4.5：不再监听 characterData（视频倒计时、浏览数滚动会高频触发），仅增量观察 childList。
+    mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
 
     function applySettings(next) {
       let changed = false;

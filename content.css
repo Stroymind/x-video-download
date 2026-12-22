@@ -328,3 +328,135 @@
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
+
+/* v1.4.5：视频中英双语字幕（X 原生风格半透明叠加层，不遮挡底部进度条） */
+.xvd-sub-stage {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 54px;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif;
+}
+
+.xvd-sub-stage.xvd-sub-compact {
+  bottom: 42px;
+  left: 8px;
+  right: 8px;
+}
+
+.xvd-sub-stage.xvd-sub-fullscreen {
+  bottom: 76px;
+}
+
+.xvd-sub-box {
+  max-width: min(92%, 680px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(15, 20, 25, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #ffffff;
+  text-align: center;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.xvd-sub-box[hidden] {
+  display: none !important;
+}
+
+.xvd-sub-dst {
+  font-size: clamp(13px, 1.45vw, 17px);
+  line-height: 1.38;
+  font-weight: 600;
+  color: #ffffff;
+  word-break: break-word;
+}
+
+.xvd-sub-src {
+  margin-top: 2px;
+  font-size: clamp(11px, 1.2vw, 14px);
+  line-height: 1.32;
+  font-weight: 400;
+  color: rgba(231, 233, 234, 0.88);
+  word-break: break-word;
+}
+
+.xvd-sub-stage.xvd-sub-fullscreen .xvd-sub-dst {
+  font-size: clamp(18px, 2vw, 26px);
+}
+
+.xvd-sub-stage.xvd-sub-fullscreen .xvd-sub-src {
+  font-size: clamp(14px, 1.5vw, 20px);
+}
+
+.xvd-sub-dst[hidden],
+.xvd-sub-src[hidden] {
+  display: none !important;
+}
+
+/* 播放器右上角极简原生字幕胶囊：平时隐身，悬停或加载中轻柔浮现 */
+.xvd-sub-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 21;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #f7f9f9;
+  font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.xvd-sub-hover > .xvd-sub-btn,
+.xvd-sub-btn:hover,
+.xvd-sub-btn:focus-visible,
+.xvd-sub-btn.xvd-sub-btn-loading,
+.xvd-sub-btn.xvd-sub-btn-setup {
+  opacity: 0.94;
+}
+
+.xvd-sub-btn:hover {
+  background: rgba(15, 20, 25, 0.9);
+}
+
+.xvd-sub-btn.xvd-sub-btn-on {
+  border-color: rgba(29, 155, 240, 0.75);
+  color: #ffffff;
+}
+
+.xvd-sub-btn.xvd-sub-btn-on .xvd-sub-icon {
+  fill: #1d9bf0;
+}
+
+.xvd-sub-btn.xvd-sub-btn-setup {
+  border-color: rgba(255, 212, 0, 0.65);
+  background: rgba(15, 20, 25, 0.88);
+}
+
+.xvd-sub-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  flex: none;
+}
