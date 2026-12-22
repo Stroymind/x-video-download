@@ -243,14 +243,49 @@ async function loadTweet(id, screenName) {
     let triedSyndication = false;
     if (Date.now() >= syndicationBlockedUntil) {
       triedSyndication = true;
-      try {
-        data = await loadFromSyndication(id);
-      } catch (error) {
-        firstError = error;
-      }
+      // 优先请求 syndication；若 1.2s 内未返回则并行发起 FxTwitter（对冲请求），既省流量又避免慢节点拖累。
+      let hedgeTimer = 0;
+      let fxHedge = null;
+      const startFx = () => {
+        if (!fxHedge) {
+          fxHedge = fetchFxTweet(id, screenName)
+            .then((fx) => (fx ? fxToSyndication(fx) : null))
+            .catch(() => null);
+        }
+        return fxHedge;
+      };
+      const syndP = loadFromSyndication(id).catch((err) => {
+        firstError = err;
+        return null;
+      });
+      data = await new Promise((resolve) => {
+        let settled = false;
+        const done = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hedgeTimer);
+          resolve(val);
+        };
+        let syndDone = false;
+        syndP.then((v) => {
+          syndDone = true;
+          if (v) done(v);
+          else {
+            clearTimeout(hedgeTimer);
+            startFx().then((fv) => done(fv));
+          }
+        });
+        hedgeTimer = setTimeout(() => {
+          if (settled || syndDone) return;
+          startFx().then((fv) => {
+            if (fv) done(fv);
+            else if (syndDone) done(null);
+          });
+        }, 1200);
+      });
     }
-    if (!data) {
-      // syndication 失败或冷却中时改用 FxTwitter 公开接口。
+    if (!data && !triedSyndication) {
+      // syndication 冷却中时直接用 FxTwitter 公开接口。
       const fx = await fetchFxTweet(id, screenName);
       data = fx ? fxToSyndication(fx) : null;
     }
@@ -978,32 +1013,58 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+const PHOTO_CACHE_MAX = 24;
+const PHOTO_CACHE_TTL = 60 * 1000;
+const photoCache = new Map();
+const photoInflight = new Map();
+
 async function handleFetchPhoto(message) {
   const uiLang = resolveUiLang(message);
   const norm = normalizePhotoUrl(typeof message.url === "string" ? message.url : "");
   if (!norm) return photoFail("photo-url", uiLang);
-  let response;
-  try {
-    response = await fetch(norm.url, {
-      method: "GET",
-      credentials: "omit",
-      cache: "no-store",
-      signal: AbortSignal.timeout(20000),
-    });
-  } catch {
-    return photoFail("network", uiLang);
+  const hit = photoCache.get(norm.url);
+  if (hit && Date.now() - hit.at < PHOTO_CACHE_TTL) {
+    photoCache.delete(norm.url);
+    photoCache.set(norm.url, hit);
+    return hit.res;
   }
-  if (!response.ok) return photoFail("photo-fetch", uiLang);
-  const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!type.startsWith("image/")) return photoFail("photo-fetch", uiLang);
-  const buffer = await response.arrayBuffer();
-  if (buffer.byteLength > PHOTO_MAX_BYTES) return photoFail("photo-large", uiLang);
-  return {
-    ok: true,
-    url: norm.url,
-    mime: type,
-    dataUrl: `data:${type};base64,${bytesToBase64(new Uint8Array(buffer))}`,
-  };
+  if (photoInflight.has(norm.url)) {
+    const shared = await photoInflight.get(norm.url);
+    return shared || photoFail("network", uiLang);
+  }
+  const job = (async () => {
+    let response;
+    try {
+      response = await fetch(norm.url, {
+        method: "GET",
+        credentials: "omit",
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch {
+      return photoFail("network", uiLang);
+    }
+    if (!response.ok) return photoFail("photo-fetch", uiLang);
+    const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!type.startsWith("image/")) return photoFail("photo-fetch", uiLang);
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > PHOTO_MAX_BYTES) return photoFail("photo-large", uiLang);
+    const res = {
+      ok: true,
+      url: norm.url,
+      mime: type,
+      dataUrl: `data:${type};base64,${bytesToBase64(new Uint8Array(buffer))}`,
+    };
+    photoCache.set(norm.url, { at: Date.now(), res });
+    while (photoCache.size > PHOTO_CACHE_MAX) photoCache.delete(photoCache.keys().next().value);
+    return res;
+  })();
+  photoInflight.set(norm.url, job);
+  try {
+    return await job;
+  } finally {
+    photoInflight.delete(norm.url);
+  }
 }
 
 async function handleDownloadPhoto(message) {
@@ -1151,16 +1212,21 @@ async function fetchFxTweetUncached(id, screenName) {
   }
   const urls = ["https://api.fxtwitter.com/i/status/" + id];
   if (screenName && /^[A-Za-z0-9_]{1,15}$/.test(screenName) && screenName !== "i") urls.push("https://api.fxtwitter.com/" + screenName + "/status/" + id);
-  for (const url of urls) {
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[i];
     try {
       const response = await fetch(url, {
         method: "GET",
         credentials: "omit",
         cache: "no-store",
         headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(9000),
       });
-      if (!response.ok) continue;
+      if (!response.ok) {
+        // 只有 400/404 才尝试带用户名路径，避免网络慢或 5xx 时再白等一轮超时。
+        if (response.status !== 400 && response.status !== 404) break;
+        continue;
+      }
       const data = await response.json();
       if (data && data.tweet && typeof data.tweet === "object") {
         const entry = { at: Date.now(), tweet: data.tweet };
@@ -1170,7 +1236,8 @@ async function fetchFxTweetUncached(id, screenName) {
         return data.tweet;
       }
     } catch {
-      /* 尝试下一个地址 */
+      // 超时或断网直接结束，不重复再等 4.5s
+      break;
     }
   }
   return null;
